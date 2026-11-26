@@ -1,0 +1,632 @@
+import { ArrowLeft, Compass, Link2 } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { BottomNav } from "./components/BottomNav";
+import { Header } from "./components/Header";
+import { JumpSheet } from "./components/JumpSheet";
+import { MediaViewer } from "./components/MediaViewer";
+import { ProgressModal } from "./components/ProgressModal";
+import { QuestionCard } from "./components/QuestionCard";
+import {
+  buildQuestionIndex,
+  computeCatalogStats,
+  fetchCatalog,
+  FILTER_LABELS,
+  formatQuestionPath,
+  getFilteredQuestions,
+  parseQuestionIdFromPath,
+} from "./lib/catalog";
+import {
+  buildExportPayload,
+  clearAllProgress,
+  createDefaultSession,
+  getAllProgress,
+  getMostRecentlyAnswered,
+  getSession,
+  importProgressPayload,
+  parseAndValidateExport,
+  recordAnswer,
+  requestPersistentStorage,
+  saveSession,
+  setNeedsExplanation,
+  setNeedsReview,
+} from "./lib/db";
+import type {
+  FilterMode,
+  ProgressExportV1,
+  Question,
+  QuestionProgress,
+  SessionState,
+} from "./types";
+
+function resolveResumeQuestionId(
+  questions: Question[],
+  questionIndex: Map<string, Question>,
+  session: SessionState,
+  progressMap: Map<string, QuestionProgress>
+): string | null {
+  const list = getFilteredQuestions(questions, session.activeFilter, progressMap);
+  if (session.currentQuestionId && list.some((q) => q.id === session.currentQuestionId)) {
+    return session.currentQuestionId;
+  }
+  const byFilter = session.lastByFilter[session.activeFilter];
+  if (byFilter && list.some((q) => q.id === byFilter)) {
+    return byFilter;
+  }
+  const recent = getMostRecentlyAnswered(progressMap);
+  if (recent && list.some((q) => q.id === recent.questionId)) {
+    return recent.questionId;
+  }
+  if (list.length > 0) return list[0].id;
+  if (session.currentQuestionId && questionIndex.has(session.currentQuestionId)) {
+    return session.currentQuestionId;
+  }
+  return questions[0]?.id ?? null;
+}
+
+export function App() {
+  const [catalogVersion, setCatalogVersion] = useState("07.2026");
+  const [questions, setQuestions] = useState<Question[]>([]);
+  const [progressMap, setProgressMap] = useState<Map<string, QuestionProgress>>(new Map());
+  const [session, setSession] = useState<SessionState>(() => createDefaultSession());
+  const [deepLinkQuestionId, setDeepLinkQuestionId] = useState<string | null>(null);
+  const [deepLinkMissingId, setDeepLinkMissingId] = useState<string | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [storagePersisted, setStoragePersisted] = useState(false);
+  const [isJumpOpen, setIsJumpOpen] = useState(false);
+  const [isStatsOpen, setIsStatsOpen] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+
+  const showToast = useCallback((message: string) => {
+    setToast(message);
+  }, []);
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = window.setTimeout(() => setToast(null), 2600);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
+
+  const questionIndex = useMemo(() => buildQuestionIndex(questions), [questions]);
+
+  // Initial load of catalog + IndexedDB state
+  useEffect(() => {
+    let cancelled = false;
+
+    async function init() {
+      try {
+        const [catalog, loadedProgress, loadedSession, persisted] = await Promise.all([
+          fetchCatalog(),
+          getAllProgress(),
+          getSession(),
+          requestPersistentStorage(),
+        ]);
+
+        if (cancelled) return;
+
+        const index = buildQuestionIndex(catalog.questions);
+        setCatalogVersion(catalog.version);
+        setQuestions(catalog.questions);
+        setProgressMap(loadedProgress);
+        setStoragePersisted(persisted);
+
+        const urlQuestionId = parseQuestionIdFromPath(window.location.pathname);
+
+        // Ensure session has a valid fallback question ID even on fresh launch
+        const resolvedId = resolveResumeQuestionId(
+          catalog.questions,
+          index,
+          loadedSession,
+          loadedProgress
+        );
+
+        const initialSession: SessionState = {
+          ...loadedSession,
+          currentQuestionId: loadedSession.currentQuestionId ?? resolvedId,
+        };
+        setSession(initialSession);
+
+        if (urlQuestionId) {
+          if (index.has(urlQuestionId)) {
+            // Deep-link viewing mode: preserve saved session without overwriting it
+            setDeepLinkQuestionId(urlQuestionId);
+          } else {
+            setDeepLinkMissingId(urlQuestionId);
+            if (resolvedId) {
+              window.history.replaceState(null, "", formatQuestionPath(resolvedId));
+            }
+          }
+        } else if (resolvedId) {
+          window.history.replaceState(null, "", formatQuestionPath(resolvedId));
+        }
+
+        setIsLoading(false);
+      } catch (err) {
+        if (cancelled) return;
+        setLoadError(err instanceof Error ? err.message : "Nie udało się uruchomić aplikacji.");
+        setIsLoading(false);
+      }
+    }
+
+    init();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Handle browser back/forward navigation
+  useEffect(() => {
+    const onPopState = () => {
+      const urlId = parseQuestionIdFromPath(window.location.pathname);
+      if (urlId && questionIndex.has(urlId)) {
+        setDeepLinkQuestionId(urlId);
+      } else {
+        setDeepLinkQuestionId(null);
+      }
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, [questionIndex]);
+
+  const filteredQuestions = useMemo(
+    () => getFilteredQuestions(questions, session.activeFilter, progressMap),
+    [questions, session.activeFilter, progressMap]
+  );
+
+  const stats = useMemo(
+    () => computeCatalogStats(questions, progressMap),
+    [questions, progressMap]
+  );
+
+  const recentProgress = useMemo(
+    () => getMostRecentlyAnswered(progressMap),
+    [progressMap]
+  );
+
+  const activeQuestion: Question | null = useMemo(() => {
+    if (deepLinkQuestionId) {
+      return questionIndex.get(deepLinkQuestionId) ?? null;
+    }
+    if (session.currentQuestionId) {
+      const inFiltered = filteredQuestions.find((q) => q.id === session.currentQuestionId);
+      if (inFiltered) return inFiltered;
+    }
+    return filteredQuestions[0] ?? null;
+  }, [deepLinkQuestionId, questionIndex, session.currentQuestionId, filteredQuestions]);
+
+  const currentFilteredIdx = useMemo(() => {
+    if (!activeQuestion) return -1;
+    return filteredQuestions.findIndex((q) => q.id === activeQuestion.id);
+  }, [activeQuestion, filteredQuestions]);
+
+  const persistSession = useCallback((next: SessionState) => {
+    setSession(next);
+    saveSession(next).catch(() => {});
+  }, []);
+
+  const navigateInSession = useCallback(
+    (targetQuestionId: string, targetFilter?: FilterMode) => {
+      const nextFilter = targetFilter ?? session.activeFilter;
+      const now = Date.now();
+      const nextSession: SessionState = {
+        key: "session",
+        activeFilter: nextFilter,
+        currentQuestionId: targetQuestionId,
+        lastByFilter: {
+          ...session.lastByFilter,
+          [nextFilter]: targetQuestionId,
+        },
+        updatedAt: now,
+      };
+      setDeepLinkQuestionId(null);
+      setDeepLinkMissingId(null);
+      persistSession(nextSession);
+      window.history.replaceState(null, "", formatQuestionPath(targetQuestionId));
+    },
+    [persistSession, session.activeFilter, session.lastByFilter]
+  );
+
+  const handleSelectFilter = useCallback(
+    (nextFilter: FilterMode) => {
+      setDeepLinkQuestionId(null);
+      setDeepLinkMissingId(null);
+      const nextList = getFilteredQuestions(questions, nextFilter, progressMap);
+      const remembered = session.lastByFilter[nextFilter];
+      const nextId =
+        (remembered && nextList.some((q) => q.id === remembered)
+          ? remembered
+          : nextList[0]?.id) ?? null;
+
+      const nextSession: SessionState = {
+        key: "session",
+        activeFilter: nextFilter,
+        currentQuestionId: nextId,
+        lastByFilter: nextId
+          ? { ...session.lastByFilter, [nextFilter]: nextId }
+          : session.lastByFilter,
+        updatedAt: Date.now(),
+      };
+      persistSession(nextSession);
+      if (nextId) {
+        window.history.replaceState(null, "", formatQuestionPath(nextId));
+      } else {
+        window.history.replaceState(null, "", "/");
+      }
+    },
+    [persistSession, progressMap, questions, session.lastByFilter]
+  );
+
+  const handleSelectAnswer = useCallback(
+    async (choiceKey: string) => {
+      if (!activeQuestion) return;
+      const isCorrect = choiceKey === activeQuestion.answer;
+      const now = Date.now();
+      const updated = await recordAnswer(activeQuestion.id, choiceKey, isCorrect, now);
+
+      setProgressMap((prev) => {
+        const next = new Map(prev);
+        next.set(activeQuestion.id, updated);
+        return next;
+      });
+
+      // If user was viewing via deep link and answered, keep deep-link state unless they continue,
+      // or if in normal study mode, refresh session timestamp and currentQuestionId
+      if (!deepLinkQuestionId) {
+        persistSession({
+          ...session,
+          currentQuestionId: activeQuestion.id,
+          lastByFilter: {
+            ...session.lastByFilter,
+            [session.activeFilter]: activeQuestion.id,
+          },
+          updatedAt: now,
+        });
+      }
+    },
+    [activeQuestion, deepLinkQuestionId, persistSession, session]
+  );
+
+  const handleToggleReview = useCallback(
+    async (nextNeedsReview: boolean) => {
+      if (!activeQuestion) return;
+      const updated = await setNeedsReview(activeQuestion.id, nextNeedsReview);
+      setProgressMap((prev) => {
+        const next = new Map(prev);
+        next.set(activeQuestion.id, updated);
+        return next;
+      });
+      showToast(
+        nextNeedsReview
+          ? "Dodano do powtórek"
+          : "Oznaczono jako opanowane (usunięto z powtórek)"
+      );
+    },
+    [activeQuestion, showToast]
+  );
+
+  const handleToggleExplanation = useCallback(
+    async (nextNeedsExplanation: boolean) => {
+      if (!activeQuestion) return;
+      const updated = await setNeedsExplanation(activeQuestion.id, nextNeedsExplanation);
+      setProgressMap((prev) => {
+        const next = new Map(prev);
+        next.set(activeQuestion.id, updated);
+        return next;
+      });
+      showToast(
+        nextNeedsExplanation
+          ? "Oznaczono jako „Do wyjaśnienia”"
+          : "Usunięto oznaczenie „Do wyjaśnienia”"
+      );
+    },
+    [activeQuestion, showToast]
+  );
+
+  const handleJumpToRecent = useCallback(() => {
+    if (!recentProgress) return;
+    const targetId = recentProgress.questionId;
+    const currentList = getFilteredQuestions(questions, session.activeFilter, progressMap);
+    if (currentList.some((q) => q.id === targetId)) {
+      navigateInSession(targetId);
+    } else {
+      navigateInSession(targetId, "all");
+      showToast(`Przełączono na „Wszystkie”, aby otworzyć #${targetId}`);
+    }
+  }, [navigateInSession, progressMap, questions, recentProgress, session.activeFilter, showToast]);
+
+  const handleReturnFromDeepLink = useCallback(() => {
+    setDeepLinkQuestionId(null);
+    const resumeId =
+      resolveResumeQuestionId(questions, questionIndex, session, progressMap) ??
+      recentProgress?.questionId ??
+      questions[0]?.id ??
+      null;
+    if (resumeId) {
+      window.history.replaceState(null, "", formatQuestionPath(resumeId));
+    } else {
+      window.history.replaceState(null, "", "/");
+    }
+  }, [progressMap, questionIndex, questions, recentProgress?.questionId, session]);
+
+  const handleCommitDeepLinkAsSession = useCallback(() => {
+    if (!deepLinkQuestionId) return;
+    const inCurrentFilter = filteredQuestions.some((q) => q.id === deepLinkQuestionId);
+    navigateInSession(deepLinkQuestionId, inCurrentFilter ? session.activeFilter : "all");
+    showToast(`Zapisano pytanie #${deepLinkQuestionId} jako bieżące`);
+  }, [deepLinkQuestionId, filteredQuestions, navigateInSession, session.activeFilter, showToast]);
+
+  const handleJumpToQuestionId = useCallback(
+    (targetId: string) => {
+      const inCurrent = filteredQuestions.some((q) => q.id === targetId);
+      if (inCurrent) {
+        navigateInSession(targetId);
+      } else {
+        navigateInSession(targetId, "all");
+        showToast(`Przełączono widok na „Wszystkie”, aby otworzyć #${targetId}`);
+      }
+    },
+    [filteredQuestions, navigateInSession, showToast]
+  );
+
+  const handlePrev = useCallback(() => {
+    if (currentFilteredIdx > 0) {
+      navigateInSession(filteredQuestions[currentFilteredIdx - 1].id);
+    }
+  }, [currentFilteredIdx, filteredQuestions, navigateInSession]);
+
+  const handleNext = useCallback(() => {
+    if (currentFilteredIdx >= 0 && currentFilteredIdx < filteredQuestions.length - 1) {
+      navigateInSession(filteredQuestions[currentFilteredIdx + 1].id);
+    }
+  }, [currentFilteredIdx, filteredQuestions, navigateInSession]);
+
+  // Keyboard navigation on desktop
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (isJumpOpen || isStatsOpen) return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA") return;
+      if (e.key === "ArrowLeft") handlePrev();
+      if (e.key === "ArrowRight") handleNext();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [handleNext, handlePrev, isJumpOpen, isStatsOpen]);
+
+  const handleShare = useCallback(async () => {
+    if (!activeQuestion) return;
+    const shareUrl = `${window.location.origin}${formatQuestionPath(activeQuestion.id)}`;
+    try {
+      if (navigator.share) {
+        await navigator.share({
+          title: `Pytanie #${activeQuestion.id} — Prawo jazdy kat. A`,
+          text: activeQuestion.text,
+          url: shareUrl,
+        });
+        return;
+      }
+    } catch (err) {
+      if ((err as Error).name === "AbortError") return;
+    }
+
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      showToast(`Skopiowano link do pytania #${activeQuestion.id}`);
+    } catch {
+      showToast(shareUrl);
+    }
+  }, [activeQuestion, showToast]);
+
+  const handleExport = useCallback(() => {
+    const payload = buildExportPayload(session, progressMap, catalogVersion);
+    const blob = new Blob([JSON.stringify(payload, null, 2)], {
+      type: "application/json",
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    const dateStamp = new Date().toISOString().slice(0, 10);
+    a.href = url;
+    a.download = `prawo-jazdy-a-postep-${dateStamp}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }, [catalogVersion, progressMap, session]);
+
+  const handleConfirmImport = useCallback(
+    async (payload: ProgressExportV1, mode: "replace" | "merge") => {
+      const result = await importProgressPayload(payload, mode);
+      setProgressMap(result.progressMap);
+      setSession(result.session);
+      setDeepLinkQuestionId(null);
+      const nextId = resolveResumeQuestionId(
+        questions,
+        questionIndex,
+        result.session,
+        result.progressMap
+      );
+      if (nextId) {
+        window.history.replaceState(null, "", formatQuestionPath(nextId));
+      }
+    },
+    [questionIndex, questions]
+  );
+
+  const handleResetAll = useCallback(async () => {
+    await clearAllProgress();
+    const freshSession = createDefaultSession();
+    const firstId = questions[0]?.id ?? null;
+    freshSession.currentQuestionId = firstId;
+    if (firstId) freshSession.lastByFilter.all = firstId;
+    await saveSession(freshSession);
+    setProgressMap(new Map());
+    setSession(freshSession);
+    setDeepLinkQuestionId(null);
+    if (firstId) {
+      window.history.replaceState(null, "", formatQuestionPath(firstId));
+    }
+  }, [questions]);
+
+  const recentResumeId =
+    recentProgress && activeQuestion && recentProgress.questionId !== activeQuestion.id
+      ? recentProgress.questionId
+      : null;
+
+  if (isLoading) {
+    return (
+      <div className="flex min-h-dvh items-center justify-center bg-slate-950 p-6 text-slate-300">
+        <div className="flex flex-col items-center gap-3">
+          <div className="h-9 w-9 animate-spin rounded-full border-2 border-slate-700 border-t-amber-400" />
+          <p className="text-sm">Ładowanie katalogu 1 425 pytań…</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (loadError) {
+    return (
+      <div className="flex min-h-dvh items-center justify-center bg-slate-950 p-6 text-center text-slate-200">
+        <div className="max-w-sm space-y-3 rounded-2xl border border-rose-500/30 bg-rose-950/30 p-5">
+          <p className="text-sm font-medium">{loadError}</p>
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="rounded-xl bg-amber-500 px-4 py-2 text-xs font-semibold text-slate-950"
+          >
+            Odśwież stronę
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-dvh bg-slate-950 text-slate-100">
+      <Header
+        activeFilter={session.activeFilter}
+        stats={stats}
+        onSelectFilter={handleSelectFilter}
+        onOpenStats={() => setIsStatsOpen(true)}
+        recentResumeQuestionId={recentResumeId}
+        onJumpToRecent={handleJumpToRecent}
+      />
+
+      <main className="mx-auto max-w-2xl space-y-3 px-3 pt-3 pb-24">
+        {deepLinkMissingId && (
+          <div className="rounded-xl border border-rose-500/30 bg-rose-950/30 px-3 py-2 text-xs text-rose-200">
+            Pytanie o numerze #{deepLinkMissingId} nie istnieje w katalogu. Przywrócono Twoją
+            sesję.
+          </div>
+        )}
+
+        {deepLinkQuestionId && activeQuestion && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-100">
+            <span className="inline-flex items-center gap-1.5 font-medium">
+              <Link2 className="h-3.5 w-3.5 text-amber-400" />
+              <span>Otwarto z linku (#{deepLinkQuestionId})</span>
+            </span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={handleCommitDeepLinkAsSession}
+                className="rounded-lg bg-amber-500 px-2.5 py-1 font-semibold text-slate-950"
+              >
+                Kontynuuj stąd
+              </button>
+              <button
+                type="button"
+                onClick={handleReturnFromDeepLink}
+                className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-2.5 py-1 text-slate-200 ring-1 ring-slate-700"
+              >
+                <ArrowLeft className="h-3 w-3" />
+                <span>Wróć do ostatniego</span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {activeQuestion ? (
+          <>
+            <MediaViewer questionId={activeQuestion.id} mediaPath={activeQuestion.media} />
+            <QuestionCard
+              question={activeQuestion}
+              progress={progressMap.get(activeQuestion.id)}
+              onSelectAnswer={handleSelectAnswer}
+              onToggleReview={handleToggleReview}
+              onToggleExplanation={handleToggleExplanation}
+              onShare={handleShare}
+            />
+          </>
+        ) : (
+          <div className="flex flex-col items-center gap-3 rounded-2xl border border-slate-800 bg-slate-900/60 p-8 text-center">
+            <Compass className="h-8 w-8 text-slate-500" />
+            <p className="text-sm font-medium text-slate-200">
+              Brak pytań w widoku „{FILTER_LABELS[session.activeFilter]}”.
+            </p>
+            <p className="text-xs text-slate-400">
+              Pytania trafiają tutaj po błędnej odpowiedzi lub ręcznym oznaczeniu.
+            </p>
+            <button
+              type="button"
+              onClick={() => handleSelectFilter("all")}
+              className="min-h-[42px] rounded-xl bg-amber-500 px-4 py-2 text-xs font-semibold text-slate-950"
+            >
+              Pokaż wszystkie pytania
+            </button>
+          </div>
+        )}
+      </main>
+
+      {activeQuestion && !deepLinkQuestionId && filteredQuestions.length > 0 && (
+        <BottomNav
+          currentPosition={Math.max(1, currentFilteredIdx + 1)}
+          totalInFilter={filteredQuestions.length}
+          questionId={activeQuestion.id}
+          hasPrev={currentFilteredIdx > 0}
+          hasNext={currentFilteredIdx >= 0 && currentFilteredIdx < filteredQuestions.length - 1}
+          onPrev={handlePrev}
+          onNext={handleNext}
+          onOpenJump={() => setIsJumpOpen(true)}
+        />
+      )}
+
+      {activeQuestion && (
+        <JumpSheet
+          isOpen={isJumpOpen}
+          onClose={() => setIsJumpOpen(false)}
+          activeFilter={session.activeFilter}
+          filteredQuestions={filteredQuestions}
+          allQuestions={questions}
+          currentQuestionId={activeQuestion.id}
+          progressMap={progressMap}
+          recentProgress={recentProgress}
+          onJumpToFilteredIndex={(idx) => {
+            const target = filteredQuestions[idx];
+            if (target) navigateInSession(target.id);
+          }}
+          onJumpToQuestionId={handleJumpToQuestionId}
+        />
+      )}
+
+      <ProgressModal
+        isOpen={isStatsOpen}
+        onClose={() => setIsStatsOpen(false)}
+        stats={stats}
+        recentProgress={recentProgress}
+        storagePersisted={storagePersisted}
+        onExport={handleExport}
+        onParseImport={parseAndValidateExport}
+        onConfirmImport={handleConfirmImport}
+        onResetAll={handleResetAll}
+      />
+
+      {toast && (
+        <div className="pointer-events-none fixed inset-x-0 bottom-20 z-50 flex justify-center px-4">
+          <div className="rounded-full border border-slate-700 bg-slate-900/95 px-4 py-2 text-xs font-medium text-slate-100 shadow-lg backdrop-blur">
+            {toast}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default App;

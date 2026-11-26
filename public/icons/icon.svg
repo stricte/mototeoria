@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="108" fill="#0f172a" />
+  <rect x="28" y="28" width="456" height="456" rx="88" fill="#1e293b" stroke="#f59e0b" stroke-width="14" />
+  <circle cx="152" cy="348" r="54" fill="none" stroke="#f8fafc" stroke-width="20" />
+  <circle cx="360" cy="348" r="54" fill="none" stroke="#f8fafc" stroke-width="20" />
+  <path d="M152 348 L224 252 L316 252 L360 348 M218 252 L192 204 L244 204 M316 252 L292 192 L346 192" fill="none" stroke="#f59e0b" stroke-width="22" stroke-linecap="round" stroke-linejoin="round" />
+  <text x="256" y="138" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="78" font-weight="800" fill="#f8fafc">KAT. A</text>
+</svg>

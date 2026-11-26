@@ -1,0 +1,5 @@
+Polska, kategoria A. Katalog Ministerstwa Infrastruktury 07.2026, arkusz katalog.
+https://www.gov.pl/web/infrastruktura/jak-uzyskac-prawo-jazdy
+Archiwa: https://www.gov.pl/pliki/mi/multimedia_do_pytan.zip oraz https://www.gov.pl/attachment/10d143bf-9e93-4d82-935d-48c89353d3ce
+Wyjątek: pytanie 13074, wskazany plik 5-9.2021.wmv jest nieobecny w obu archiwach. Kopia przypisana do tego pytania: https://cdn.prawojazdygo.pl/media/5-9.2021.mp4
+Zestaw zawiera główne materiały do pytań, bez tłumaczeń PJM. Filmy H.264 MP4, obrazy JPEG. Ścieżki media w questions.json są względne. Wypakuj wszystkie części do jednego katalogu.

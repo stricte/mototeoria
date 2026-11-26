@@ -1,0 +1,16 @@
+# Dependencies & build
+node_modules/
+dist/
+.cloudflare/
+
+# Local media & archives (never commit ~1.8 GB media)
+local-media/
+*.zip
+.r2-uploaded.json
+
+# Env & editor
+.env
+.env.*
+!.env.example
+.DS_Store
+Thumbs.db

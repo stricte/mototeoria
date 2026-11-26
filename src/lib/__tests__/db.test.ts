@@ -1,0 +1,124 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import {
+  buildExportPayload,
+  clearAllProgress,
+  getAllProgress,
+  getMostRecentlyAnswered,
+  getProgress,
+  getSession,
+  importProgressPayload,
+  parseAndValidateExport,
+  recordAnswer,
+  saveSession,
+  setNeedsExplanation,
+  setNeedsReview,
+} from "../db";
+
+describe("IndexedDB progress & session persistence", () => {
+  beforeEach(async () => {
+    await clearAllProgress();
+  });
+
+  it("restores #500 acceptance criterion: question, saved answer, and active filter", async () => {
+    await recordAnswer("500", "T", true, 1_700_000_000_500);
+    await saveSession({
+      key: "session",
+      activeFilter: "podstawowy",
+      currentQuestionId: "500",
+      lastByFilter: { podstawowy: "500" },
+      updatedAt: 1_700_000_000_500,
+    });
+
+    const restoredSession = await getSession();
+    const restoredProgress = await getProgress("500");
+
+    expect(restoredSession.activeFilter).toBe("podstawowy");
+    expect(restoredSession.currentQuestionId).toBe("500");
+    expect(restoredProgress?.lastAnswer).toBe("T");
+    expect(restoredProgress?.isCorrect).toBe(true);
+    expect(restoredProgress?.answeredAt).toBe(1_700_000_000_500);
+  });
+
+  it("adds wrong answers to review and NEVER auto-clears on later correct answer", async () => {
+    const wrong = await recordAnswer("99", "N", false, 1000);
+    expect(wrong.needsReview).toBe(true);
+    expect(wrong.wrongCount).toBe(1);
+    expect(wrong.attempts).toBe(1);
+
+    // Correct answer later must keep needsReview = true
+    const retriedCorrect = await recordAnswer("99", "T", true, 2000);
+    expect(retriedCorrect.isCorrect).toBe(true);
+    expect(retriedCorrect.needsReview).toBe(true);
+    expect(retriedCorrect.attempts).toBe(2);
+    expect(retriedCorrect.wrongCount).toBe(1);
+
+    // Manual clear turns off needsReview
+    const cleared = await setNeedsReview("99", false, 3000);
+    expect(cleared.needsReview).toBe(false);
+  });
+
+  it("toggles 'Do wyjaśnienia' on unanswered, wrong, and correct questions", async () => {
+    const onUnanswered = await setNeedsExplanation("100", true, 1000);
+    expect(onUnanswered.lastAnswer).toBeNull();
+    expect(onUnanswered.needsExplanation).toBe(true);
+
+    await recordAnswer("352", "N", true, 1500);
+    const onCorrect = await setNeedsExplanation("352", true, 2000);
+    expect(onCorrect.isCorrect).toBe(true);
+    expect(onCorrect.needsExplanation).toBe(true);
+
+    const toggledOff = await setNeedsExplanation("352", false, 2500);
+    expect(toggledOff.needsExplanation).toBe(false);
+  });
+
+  it("identifies the most recently answered question by answeredAt timestamp", async () => {
+    await recordAnswer("99", "T", true, 1000);
+    await recordAnswer("4600", "T", true, 5000);
+    await recordAnswer("352", "N", false, 3000);
+    // Flagging an unanswered question should not change latest answeredAt
+    await setNeedsExplanation("6471", true, 9000);
+
+    const all = await getAllProgress();
+    const recent = getMostRecentlyAnswered(all);
+    expect(recent?.questionId).toBe("4600");
+    expect(recent?.answeredAt).toBe(5000);
+  });
+
+  it("round-trips export and import in both replace and merge modes", async () => {
+    await recordAnswer("99", "T", true, 1000);
+    await setNeedsExplanation("99", true, 1200);
+    await saveSession({
+      key: "session",
+      activeFilter: "all",
+      currentQuestionId: "99",
+      lastByFilter: { all: "99" },
+      updatedAt: 1200,
+    });
+
+    const mapBefore = await getAllProgress();
+    const sessionBefore = await getSession();
+    const exportedJson = JSON.stringify(
+      buildExportPayload(sessionBefore, mapBefore, "07.2026", 1500)
+    );
+    const parsed = parseAndValidateExport(exportedJson);
+
+    // Prepare different local state before merge
+    await clearAllProgress();
+    await recordAnswer("99", "N", false, 2000); // newer answer on 99
+    await recordAnswer("6471", "B", true, 2500);
+
+    const merged = await importProgressPayload(parsed, "merge");
+    const merged99 = merged.progressMap.get("99");
+    expect(merged99?.lastAnswer).toBe("N"); // newer timestamp wins
+    expect(merged99?.needsExplanation).toBe(true); // union of flags
+    expect(merged99?.needsReview).toBe(true); // union of flags
+    expect(merged.progressMap.get("6471")?.lastAnswer).toBe("B");
+
+    // Replace mode overwrites local state completely
+    const replaced = await importProgressPayload(parsed, "replace");
+    expect(replaced.progressMap.size).toBe(1);
+    expect(replaced.progressMap.get("99")?.lastAnswer).toBe("T");
+    expect(replaced.progressMap.has("6471")).toBe(false);
+    expect(replaced.session.currentQuestionId).toBe("99");
+  });
+});
