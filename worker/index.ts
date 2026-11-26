@@ -9,19 +9,24 @@ function getContentType(key: string): string {
   return key.endsWith(".mp4") ? "video/mp4" : "image/jpeg";
 }
 
-function parseR2Range(
+export function parseR2Range(
   range: R2Range | undefined,
   totalSize: number
 ): { offset: number; length: number } | null {
   if (!range || totalSize <= 0) return null;
-  if ("suffix" in range) {
-    const length = Math.min(range.suffix, totalSize);
+  const r = range as { offset?: number; length?: number; suffix?: number };
+  if (typeof r.suffix === "number" && Number.isFinite(r.suffix)) {
+    const length = Math.min(Math.max(0, r.suffix), totalSize);
+    if (length <= 0) return null;
     return { offset: totalSize - length, length };
   }
-  const offset = range.offset ?? 0;
-  if (offset >= totalSize) return null;
+  const offset = typeof r.offset === "number" && Number.isFinite(r.offset) ? r.offset : 0;
+  if (offset < 0 || offset >= totalSize) return null;
   const maxLen = totalSize - offset;
-  const length = range.length !== undefined ? Math.min(range.length, maxLen) : maxLen;
+  const length =
+    typeof r.length === "number" && Number.isFinite(r.length)
+      ? Math.min(r.length, maxLen)
+      : maxLen;
   if (length <= 0) return null;
   return { offset, length };
 }
