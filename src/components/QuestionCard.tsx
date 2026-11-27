@@ -8,7 +8,6 @@ import {
   Share2,
   XCircle,
 } from "lucide-react";
-import { useEffect, useState } from "react";
 import { formatTimestampPl } from "../lib/catalog";
 import type { Question, QuestionProgress } from "../types";
 
@@ -16,6 +15,7 @@ interface QuestionCardProps {
   question: Question;
   progress: QuestionProgress | undefined;
   onSelectAnswer: (choiceKey: string) => void;
+  onRetryAnswer: () => void;
   onToggleReview: (nextNeedsReview: boolean) => void;
   onToggleExplanation: (nextNeedsExplanation: boolean) => void;
   onShare: () => void;
@@ -25,42 +25,14 @@ export function QuestionCard({
   question,
   progress,
   onSelectAnswer,
+  onRetryAnswer,
   onToggleReview,
   onToggleExplanation,
   onShare,
 }: QuestionCardProps) {
-  const [retryingQuestionId, setRetryingQuestionId] = useState<string | null>(null);
-  const [pendingSelection, setPendingSelection] = useState<{
-    questionId: string;
-    choiceKey: string;
-    previousProgress: QuestionProgress | undefined;
-  } | null>(null);
-
-  useEffect(() => {
-    setRetryingQuestionId(null);
-    setPendingSelection(null);
-  }, [question.id]);
-
-  const isRetrying = retryingQuestionId === question.id;
-  const activePending =
-    pendingSelection &&
-    pendingSelection.questionId === question.id &&
-    pendingSelection.previousProgress === progress
-      ? pendingSelection
-      : null;
-
-  const hasSavedAnswer = Boolean(progress && progress.lastAnswer !== null);
-  const showFeedback = !isRetrying && (activePending !== null || hasSavedAnswer);
-  const selectedChoice = showFeedback
-    ? activePending
-      ? activePending.choiceKey
-      : (progress?.lastAnswer ?? null)
-    : null;
-  const isCorrect = showFeedback
-    ? activePending
-      ? activePending.choiceKey === question.answer
-      : Boolean(progress?.isCorrect)
-    : null;
+  const showFeedback = Boolean(progress && progress.lastAnswer !== null);
+  const selectedChoice = showFeedback ? (progress?.lastAnswer ?? null) : null;
+  const isCorrect = showFeedback ? Boolean(progress?.isCorrect) : null;
   const needsReview = Boolean(progress?.needsReview);
   const needsExplanation = Boolean(progress?.needsExplanation);
 
@@ -131,15 +103,7 @@ export function QuestionCard({
               key={key}
               type="button"
               disabled={showFeedback}
-              onClick={() => {
-                setRetryingQuestionId(null);
-                setPendingSelection({
-                  questionId: question.id,
-                  choiceKey: key,
-                  previousProgress: progress,
-                });
-                onSelectAnswer(key);
-              }}
+              onClick={() => onSelectAnswer(key)}
               className={`flex min-h-[54px] w-full items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-left transition active:scale-[0.98] disabled:cursor-default disabled:active:scale-100 ${buttonStyle}`}
             >
               <span className="flex items-center gap-2.5 min-w-0">
@@ -178,10 +142,7 @@ export function QuestionCard({
 
           <button
             type="button"
-            onClick={() => {
-              setRetryingQuestionId(question.id);
-              setPendingSelection(null);
-            }}
+            onClick={onRetryAnswer}
             className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-slate-900/80 px-2.5 py-1 text-xs font-medium text-slate-200 ring-1 ring-white/10 transition active:scale-95 hover:bg-slate-800"
           >
             <RotateCcw className="h-3.5 w-3.5" />

@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import {
   buildExportPayload,
   clearAllProgress,
+  clearAnswer,
   getAllProgress,
   getMostRecentlyAnswered,
   getProgress,
@@ -120,5 +121,25 @@ describe("IndexedDB progress & session persistence", () => {
     expect(replaced.progressMap.get("99")?.lastAnswer).toBe("T");
     expect(replaced.progressMap.has("6471")).toBe(false);
     expect(replaced.session.currentQuestionId).toBe("99");
+  });
+
+  it("clears lastAnswer and isCorrect on retry while preserving flags and history", async () => {
+    await recordAnswer("99", "N", false, 1000);
+    await setNeedsExplanation("99", true, 1500);
+
+    const cleared = await clearAnswer("99", 2000);
+    expect(cleared.lastAnswer).toBeNull();
+    expect(cleared.isCorrect).toBeNull();
+    expect(cleared.needsReview).toBe(true);
+    expect(cleared.needsExplanation).toBe(true);
+    expect(cleared.attempts).toBe(1);
+    expect(cleared.wrongCount).toBe(1);
+    expect(cleared.firstAnsweredAt).toBe(1000);
+    expect(cleared.updatedAt).toBe(2000);
+
+    const persisted = await getProgress("99");
+    expect(persisted?.lastAnswer).toBeNull();
+    expect(persisted?.isCorrect).toBeNull();
+    expect(persisted?.needsReview).toBe(true);
   });
 });

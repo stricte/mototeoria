@@ -1,6 +1,8 @@
-import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
-import type { Question, QuestionProgress } from "../../types";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { App } from "../../App";
+import { clearAllProgress, getProgress } from "../../lib/db";
+import type { Question, QuestionCatalog, QuestionProgress } from "../../types";
 import { QuestionCard } from "../QuestionCard";
 
 const sampleQuestion: Question = {
@@ -18,24 +20,10 @@ const sampleQuestion: Question = {
   media: null,
 };
 
-const secondQuestion: Question = {
-  id: "102",
-  text: "Czy można wyprzedzać na skrzyżowaniu?",
-  section: "podstawowy",
-  points: 2,
-  choices: {
-    T: "Tak",
-    N: "Nie",
-  },
-  answer: "N",
-  sourceMedia: null,
-  media: null,
-};
-
 function makeProgress(
   questionId: string,
-  lastAnswer: string,
-  isCorrect: boolean,
+  lastAnswer: string | null,
+  isCorrect: boolean | null,
   overrides: Partial<QuestionProgress> = {}
 ): QuestionProgress {
   return {
@@ -45,8 +33,8 @@ function makeProgress(
     answeredAt: 1_700_000_000_000,
     firstAnsweredAt: 1_700_000_000_000,
     attempts: 1,
-    wrongCount: isCorrect ? 0 : 1,
-    needsReview: !isCorrect,
+    wrongCount: isCorrect === false ? 1 : 0,
+    needsReview: isCorrect === false,
     needsExplanation: false,
     updatedAt: 1_700_000_000_000,
     ...overrides,
@@ -54,134 +42,105 @@ function makeProgress(
 }
 
 describe("QuestionCard retry selection", () => {
-  it("does not flash the previous wrong selection while the new answer is being saved", () => {
-    const onSelectAnswer = vi.fn();
+  it("delegates retry to onRetryAnswer and renders reset state when progress.lastAnswer is null", () => {
+    const onRetryAnswer = vi.fn();
     const initialProgress = makeProgress("101", "B", false);
 
     const { rerender } = render(
       <QuestionCard
         question={sampleQuestion}
         progress={initialProgress}
-        onSelectAnswer={onSelectAnswer}
+        onSelectAnswer={vi.fn()}
+        onRetryAnswer={onRetryAnswer}
         onToggleReview={vi.fn()}
         onToggleExplanation={vi.fn()}
         onShare={vi.fn()}
       />
     );
 
-    const choiceA = screen.getByRole("button", { name: /Motocykl/ });
     const choiceB = screen.getByRole("button", { name: /Tramwaj/ });
-
-    // Initial saved wrong answer B is highlighted in rose
     expect(choiceB.className).toContain("border-rose-500");
     expect(screen.getByText(/Błędna odpowiedź/)).toBeInTheDocument();
 
-    // Retry resets visual selection
+    fireEvent.click(screen.getByRole("button", { name: /Spróbuj ponownie/ }));
+    expect(onRetryAnswer).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <QuestionCard
+        question={sampleQuestion}
+        progress={makeProgress("101", null, null, { wrongCount: 1, needsReview: true })}
+        onSelectAnswer={vi.fn()}
+        onRetryAnswer={onRetryAnswer}
+        onToggleReview={vi.fn()}
+        onToggleExplanation={vi.fn()}
+        onShare={vi.fn()}
+      />
+    );
+
+    expect(choiceB).not.toBeDisabled();
+    expect(choiceB.className).not.toContain("border-rose-500");
+    expect(screen.queryByText(/Błędna odpowiedź/)).not.toBeInTheDocument();
+  });
+});
+
+describe("App retry flow with IndexedDB persistence", () => {
+  beforeEach(async () => {
+    await clearAllProgress();
+    window.history.replaceState(null, "", "/");
+
+    const catalog: QuestionCatalog = {
+      version: "test",
+      category: "A",
+      questions: [sampleQuestion],
+    };
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => catalog,
+      })
+    );
+  });
+
+  it("clears lastAnswer immediately in UI and IndexedDB on retry and never flashes the old selection", async () => {
+    render(<App />);
+
+    const choiceA = await screen.findByRole("button", { name: /Motocykl/ });
+    const choiceB = screen.getByRole("button", { name: /Tramwaj/ });
+
+    // Select wrong answer B
+    fireEvent.click(choiceB);
+    expect(screen.getByText(/Błędna odpowiedź/)).toBeInTheDocument();
+    expect(choiceB.className).toContain("border-rose-500");
+
+    // Click retry -> clears immediately in UI and persists null in IndexedDB
     fireEvent.click(screen.getByRole("button", { name: /Spróbuj ponownie/ }));
     expect(choiceA).not.toBeDisabled();
     expect(choiceB).not.toBeDisabled();
     expect(choiceB.className).not.toContain("border-rose-500");
     expect(screen.queryByText(/Błędna odpowiedź/)).not.toBeInTheDocument();
 
-    // Click new answer A before progress prop updates (simulating async IndexedDB save)
-    fireEvent.click(choiceA);
-    expect(onSelectAnswer).toHaveBeenCalledWith("A");
+    await waitFor(async () => {
+      const savedAfterRetry = await getProgress("101");
+      expect(savedAfterRetry?.lastAnswer).toBeNull();
+      expect(savedAfterRetry?.isCorrect).toBeNull();
+      expect(savedAfterRetry?.needsReview).toBe(true);
+    });
 
-    // Must immediately show feedback for A, never flashing old wrong answer B
+    // Select correct answer A -> immediately shows A without flashing old wrong answer B
+    fireEvent.click(choiceA);
     expect(screen.getByText("Poprawna odpowiedź!")).toBeInTheDocument();
     expect(screen.queryByText(/Błędna odpowiedź/)).not.toBeInTheDocument();
     expect(choiceB.className).not.toContain("border-rose-500");
     expect(choiceA.className).toContain("border-emerald-500");
 
-    // Once persisted progress arrives, feedback stays consistent
-    rerender(
-      <QuestionCard
-        question={sampleQuestion}
-        progress={makeProgress("101", "A", true, {
-          attempts: 2,
-          wrongCount: 1,
-          needsReview: true,
-          updatedAt: 1_700_000_005_000,
-        })}
-        onSelectAnswer={onSelectAnswer}
-        onToggleReview={vi.fn()}
-        onToggleExplanation={vi.fn()}
-        onShare={vi.fn()}
-      />
-    );
-    expect(screen.getByText("Poprawna odpowiedź!")).toBeInTheDocument();
-    expect(choiceB.className).not.toContain("border-rose-500");
-  });
-
-  it("does not flash the previous correct selection when retrying with a wrong answer", () => {
-    const onSelectAnswer = vi.fn();
-    const initialProgress = makeProgress("101", "A", true);
-
-    render(
-      <QuestionCard
-        question={sampleQuestion}
-        progress={initialProgress}
-        onSelectAnswer={onSelectAnswer}
-        onToggleReview={vi.fn()}
-        onToggleExplanation={vi.fn()}
-        onShare={vi.fn()}
-      />
-    );
-
-    expect(screen.getByText("Poprawna odpowiedź!")).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: /Spróbuj ponownie/ }));
-    const choiceC = screen.getByRole("button", { name: /Rower/ });
-    fireEvent.click(choiceC);
-
-    expect(onSelectAnswer).toHaveBeenCalledWith("C");
-    expect(screen.getByText(/Błędna odpowiedź/)).toBeInTheDocument();
-    expect(screen.queryByText("Poprawna odpowiedź!")).not.toBeInTheDocument();
-    expect(choiceC.className).toContain("border-rose-500");
-  });
-
-  it("clears retry mode when switching to another question and returning", () => {
-    const progress1 = makeProgress("101", "B", false);
-    const progress2 = makeProgress("102", "N", true);
-
-    const { rerender } = render(
-      <QuestionCard
-        question={sampleQuestion}
-        progress={progress1}
-        onSelectAnswer={vi.fn()}
-        onToggleReview={vi.fn()}
-        onToggleExplanation={vi.fn()}
-        onShare={vi.fn()}
-      />
-    );
-
-    fireEvent.click(screen.getByRole("button", { name: /Spróbuj ponownie/ }));
-    expect(screen.queryByText(/Błędna odpowiedź/)).not.toBeInTheDocument();
-
-    // Switch to Q2: saved feedback for Q2 is shown immediately
-    rerender(
-      <QuestionCard
-        question={secondQuestion}
-        progress={progress2}
-        onSelectAnswer={vi.fn()}
-        onToggleReview={vi.fn()}
-        onToggleExplanation={vi.fn()}
-        onShare={vi.fn()}
-      />
-    );
-    expect(screen.getByText("Poprawna odpowiedź!")).toBeInTheDocument();
-
-    // Return to Q1: saved feedback for Q1 is shown (retry state was reset)
-    rerender(
-      <QuestionCard
-        question={sampleQuestion}
-        progress={progress1}
-        onSelectAnswer={vi.fn()}
-        onToggleReview={vi.fn()}
-        onToggleExplanation={vi.fn()}
-        onShare={vi.fn()}
-      />
-    );
-    expect(screen.getByText(/Błędna odpowiedź/)).toBeInTheDocument();
+    await waitFor(async () => {
+      const savedAfterNewAnswer = await getProgress("101");
+      expect(savedAfterNewAnswer?.lastAnswer).toBe("A");
+      expect(savedAfterNewAnswer?.isCorrect).toBe(true);
+      expect(savedAfterNewAnswer?.attempts).toBe(2);
+      expect(savedAfterNewAnswer?.needsReview).toBe(true);
+    });
   });
 });

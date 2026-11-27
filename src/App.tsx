@@ -1,5 +1,5 @@
 import { ArrowLeft, Compass, Link2 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BottomNav } from "./components/BottomNav";
 import { Header } from "./components/Header";
 import { JumpSheet } from "./components/JumpSheet";
@@ -19,6 +19,8 @@ import {
   applyAnswerToProgress,
   buildExportPayload,
   clearAllProgress,
+  clearAnswer,
+  clearAnswerFromProgress,
   createDefaultSession,
   getAllProgress,
   getMostRecentlyAnswered,
@@ -77,6 +79,8 @@ export function App() {
   const [isJumpOpen, setIsJumpOpen] = useState(false);
   const [isStatsOpen, setIsStatsOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const progressWriteChainRef = useRef<Promise<unknown>>(Promise.resolve());
+  const progressOpSeqRef = useRef<Map<string, number>>(new Map());
 
   const showToast = useCallback((message: string) => {
     setToast(message);
@@ -257,8 +261,30 @@ export function App() {
     [persistSession, progressMap, questions, session.lastByFilter]
   );
 
+  const enqueueProgressWrite = useCallback(
+    (questionId: string, write: () => Promise<QuestionProgress>) => {
+      const nextSeq = (progressOpSeqRef.current.get(questionId) ?? 0) + 1;
+      progressOpSeqRef.current.set(questionId, nextSeq);
+
+      const run = progressWriteChainRef.current.then(write, write);
+      progressWriteChainRef.current = run.catch(() => {});
+
+      run
+        .then((updated) => {
+          if (progressOpSeqRef.current.get(questionId) !== nextSeq) return;
+          setProgressMap((prev) => {
+            const next = new Map(prev);
+            next.set(questionId, updated);
+            return next;
+          });
+        })
+        .catch(() => {});
+    },
+    []
+  );
+
   const handleSelectAnswer = useCallback(
-    async (choiceKey: string) => {
+    (choiceKey: string) => {
       if (!activeQuestion) return;
       const questionId = activeQuestion.id;
       const isCorrect = choiceKey === activeQuestion.answer;
@@ -287,23 +313,26 @@ export function App() {
         });
       }
 
-      const updated = await recordAnswer(questionId, choiceKey, isCorrect, now);
-
-      setProgressMap((prev) => {
-        const current = prev.get(questionId);
-        if (
-          current &&
-          (current.attempts > updated.attempts || current.updatedAt > updated.updatedAt)
-        ) {
-          return prev;
-        }
-        const next = new Map(prev);
-        next.set(questionId, updated);
-        return next;
-      });
+      enqueueProgressWrite(questionId, () =>
+        recordAnswer(questionId, choiceKey, isCorrect, now)
+      );
     },
-    [activeQuestion, deepLinkQuestionId, persistSession, session]
+    [activeQuestion, deepLinkQuestionId, enqueueProgressWrite, persistSession, session]
   );
+
+  const handleRetryAnswer = useCallback(() => {
+    if (!activeQuestion) return;
+    const questionId = activeQuestion.id;
+    const now = Date.now();
+
+    setProgressMap((prev) => {
+      const next = new Map(prev);
+      next.set(questionId, clearAnswerFromProgress(prev.get(questionId), questionId, now));
+      return next;
+    });
+
+    enqueueProgressWrite(questionId, () => clearAnswer(questionId, now));
+  }, [activeQuestion, enqueueProgressWrite]);
 
   const handleToggleReview = useCallback(
     async (nextNeedsReview: boolean) => {
@@ -452,6 +481,8 @@ export function App() {
 
   const handleConfirmImport = useCallback(
     async (payload: ProgressExportV1, mode: "replace" | "merge") => {
+      progressOpSeqRef.current.clear();
+      await progressWriteChainRef.current;
       const result = await importProgressPayload(payload, mode);
       setProgressMap(result.progressMap);
       setSession(result.session);
@@ -470,6 +501,8 @@ export function App() {
   );
 
   const handleResetAll = useCallback(async () => {
+    progressOpSeqRef.current.clear();
+    await progressWriteChainRef.current;
     await clearAllProgress();
     const freshSession = createDefaultSession();
     const firstId = questions[0]?.id ?? null;
@@ -569,6 +602,7 @@ export function App() {
               question={activeQuestion}
               progress={progressMap.get(activeQuestion.id)}
               onSelectAnswer={handleSelectAnswer}
+              onRetryAnswer={handleRetryAnswer}
               onToggleReview={handleToggleReview}
               onToggleExplanation={handleToggleExplanation}
               onShare={handleShare}
