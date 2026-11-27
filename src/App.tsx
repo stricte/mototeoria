@@ -16,6 +16,7 @@ import {
   parseQuestionIdFromPath,
 } from "./lib/catalog";
 import {
+  applyAnswerToProgress,
   buildExportPayload,
   clearAllProgress,
   createDefaultSession,
@@ -259,13 +260,16 @@ export function App() {
   const handleSelectAnswer = useCallback(
     async (choiceKey: string) => {
       if (!activeQuestion) return;
+      const questionId = activeQuestion.id;
       const isCorrect = choiceKey === activeQuestion.answer;
       const now = Date.now();
-      const updated = await recordAnswer(activeQuestion.id, choiceKey, isCorrect, now);
 
       setProgressMap((prev) => {
         const next = new Map(prev);
-        next.set(activeQuestion.id, updated);
+        next.set(
+          questionId,
+          applyAnswerToProgress(prev.get(questionId), questionId, choiceKey, isCorrect, now)
+        );
         return next;
       });
 
@@ -274,14 +278,29 @@ export function App() {
       if (!deepLinkQuestionId) {
         persistSession({
           ...session,
-          currentQuestionId: activeQuestion.id,
+          currentQuestionId: questionId,
           lastByFilter: {
             ...session.lastByFilter,
-            [session.activeFilter]: activeQuestion.id,
+            [session.activeFilter]: questionId,
           },
           updatedAt: now,
         });
       }
+
+      const updated = await recordAnswer(questionId, choiceKey, isCorrect, now);
+
+      setProgressMap((prev) => {
+        const current = prev.get(questionId);
+        if (
+          current &&
+          (current.attempts > updated.attempts || current.updatedAt > updated.updatedAt)
+        ) {
+          return prev;
+        }
+        const next = new Map(prev);
+        next.set(questionId, updated);
+        return next;
+      });
     },
     [activeQuestion, deepLinkQuestionId, persistSession, session]
   );
