@@ -1,4 +1,4 @@
-const CACHE_NAME = "prawo-jazdy-a-shell-v1";
+const CACHE_NAME = "prawo-jazdy-a-shell-v2";
 const PRECACHE_URLS = [
   "/",
   "/manifest.webmanifest",
@@ -54,8 +54,11 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Catalog JSON: stale-while-revalidate
-  if (url.pathname === "/data/questions.json") {
+  // Catalog & search metadata JSON: stale-while-revalidate
+  if (
+    url.pathname === "/data/questions.json" ||
+    url.pathname === "/data/search-meta.json"
+  ) {
     event.respondWith(
       caches.match(request).then((cached) => {
         const networkFetch = fetch(request)

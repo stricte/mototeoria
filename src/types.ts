@@ -18,6 +18,20 @@ export interface QuestionCatalog {
   questions: Question[];
 }
 
+export interface QuestionSearchMeta {
+  tags: string[];
+  signs: string[];
+  summary: string;
+}
+
+export interface SearchMetaCatalog {
+  schemaVersion: number;
+  catalogVersion: string;
+  model?: string;
+  updatedAt?: string;
+  items: Record<string, QuestionSearchMeta>;
+}
+
 export type FilterMode =
   | "all"
   | "podstawowy"

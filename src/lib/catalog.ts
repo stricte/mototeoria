@@ -4,6 +4,7 @@ import type {
   Question,
   QuestionCatalog,
   QuestionProgress,
+  QuestionSearchMeta,
 } from "../types";
 
 export async function fetchCatalog(): Promise<QuestionCatalog> {
@@ -12,6 +13,33 @@ export async function fetchCatalog(): Promise<QuestionCatalog> {
     throw new Error(`Nie udało się pobrać katalogu pytań (HTTP ${response.status}).`);
   }
   return (await response.json()) as QuestionCatalog;
+}
+
+export async function fetchSearchMeta(): Promise<Record<string, QuestionSearchMeta>> {
+  try {
+    const response = await fetch("/data/search-meta.json");
+    if (!response.ok) return {};
+    const parsed: unknown = await response.json();
+    if (!parsed || typeof parsed !== "object") return {};
+    const rawItems = (parsed as { items?: unknown }).items;
+    if (!rawItems || typeof rawItems !== "object" || Array.isArray(rawItems)) return {};
+
+    const result: Record<string, QuestionSearchMeta> = {};
+    for (const [id, entry] of Object.entries(rawItems as Record<string, unknown>)) {
+      if (!entry || typeof entry !== "object") continue;
+      const e = entry as Record<string, unknown>;
+      result[id] = {
+        tags: Array.isArray(e.tags) ? e.tags.filter((t): t is string => typeof t === "string") : [],
+        signs: Array.isArray(e.signs)
+          ? e.signs.filter((s): s is string => typeof s === "string")
+          : [],
+        summary: typeof e.summary === "string" ? e.summary : "",
+      };
+    }
+    return result;
+  } catch {
+    return {};
+  }
 }
 
 export function buildQuestionIndex(questions: Question[]): Map<string, Question> {

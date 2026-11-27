@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
-const DEFAULT_MODEL = "gemini-2.5-flash";
+const DEFAULT_MODEL = "gemini-3.8-flash";
 const DEFAULT_BATCH_SIZE = 4;
 const DEFAULT_DELAY_MS = 4500;
 const DEFAULT_MEDIA_DIR = "local-media";
@@ -594,7 +594,7 @@ async function callGeminiBatch(apiKey, model, batchWithMedia) {
       const status = response.status;
       const errMsg = json?.error?.message || rawText.slice(0, 300);
 
-      if (status === 400 || status === 401 || status === 403) {
+      if (status === 400 || status === 401 || status === 403 || status === 404) {
         const fatal = new Error(`Błąd API Gemini (HTTP ${status}): ${errMsg}`);
         fatal.fatal = true;
         throw fatal;

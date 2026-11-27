@@ -1,4 +1,4 @@
-import { ArrowLeft, Compass, Link2 } from "lucide-react";
+import { ArrowLeft, Compass, Link2, Search } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BottomNav } from "./components/BottomNav";
 import { Header } from "./components/Header";
@@ -10,6 +10,7 @@ import {
   buildQuestionIndex,
   computeCatalogStats,
   fetchCatalog,
+  fetchSearchMeta,
   FILTER_LABELS,
   formatQuestionPath,
   getFilteredQuestions,
@@ -33,11 +34,13 @@ import {
   setNeedsExplanation,
   setNeedsReview,
 } from "./lib/db";
+import { buildSearchIndex, getSuggestedTopics, searchQuestions } from "./lib/search";
 import type {
   FilterMode,
   ProgressExportV1,
   Question,
   QuestionProgress,
+  QuestionSearchMeta,
   SessionState,
 } from "./types";
 
@@ -69,6 +72,9 @@ function resolveResumeQuestionId(
 export function App() {
   const [catalogVersion, setCatalogVersion] = useState("07.2026");
   const [questions, setQuestions] = useState<Question[]>([]);
+  const [searchMeta, setSearchMeta] = useState<Record<string, QuestionSearchMeta>>({});
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchQuestionId, setSearchQuestionId] = useState<string | null>(null);
   const [progressMap, setProgressMap] = useState<Map<string, QuestionProgress>>(new Map());
   const [session, setSession] = useState<SessionState>(() => createDefaultSession());
   const [deepLinkQuestionId, setDeepLinkQuestionId] = useState<string | null>(null);
@@ -93,25 +99,32 @@ export function App() {
   }, [toast]);
 
   const questionIndex = useMemo(() => buildQuestionIndex(questions), [questions]);
+  const searchIndex = useMemo(
+    () => buildSearchIndex(questions, searchMeta),
+    [questions, searchMeta]
+  );
 
-  // Initial load of catalog + IndexedDB state
+  // Initial load of catalog + optional search metadata + IndexedDB state
   useEffect(() => {
     let cancelled = false;
 
     async function init() {
       try {
-        const [catalog, loadedProgress, loadedSession, persisted] = await Promise.all([
-          fetchCatalog(),
-          getAllProgress(),
-          getSession(),
-          requestPersistentStorage(),
-        ]);
+        const [catalog, loadedSearchMeta, loadedProgress, loadedSession, persisted] =
+          await Promise.all([
+            fetchCatalog(),
+            fetchSearchMeta(),
+            getAllProgress(),
+            getSession(),
+            requestPersistentStorage(),
+          ]);
 
         if (cancelled) return;
 
         const index = buildQuestionIndex(catalog.questions);
         setCatalogVersion(catalog.version);
         setQuestions(catalog.questions);
+        setSearchMeta(loadedSearchMeta);
         setProgressMap(loadedProgress);
         setStoragePersisted(persisted);
 
@@ -173,9 +186,21 @@ export function App() {
     return () => window.removeEventListener("popstate", onPopState);
   }, [questionIndex]);
 
-  const filteredQuestions = useMemo(
+  const hasActiveSearch = searchQuery.trim().length > 0;
+
+  const baseFilteredQuestions = useMemo(
     () => getFilteredQuestions(questions, session.activeFilter, progressMap),
     [questions, session.activeFilter, progressMap]
+  );
+
+  const filteredQuestions = useMemo(() => {
+    if (!hasActiveSearch) return baseFilteredQuestions;
+    return searchQuestions(baseFilteredQuestions, searchQuery, searchIndex).map((m) => m.question);
+  }, [baseFilteredQuestions, hasActiveSearch, searchIndex, searchQuery]);
+
+  const suggestedTopics = useMemo(
+    () => getSuggestedTopics(baseFilteredQuestions, searchIndex),
+    [baseFilteredQuestions, searchIndex]
   );
 
   const stats = useMemo(
@@ -192,12 +217,37 @@ export function App() {
     if (deepLinkQuestionId) {
       return questionIndex.get(deepLinkQuestionId) ?? null;
     }
+    if (hasActiveSearch) {
+      if (searchQuestionId) {
+        const inSearch = filteredQuestions.find((q) => q.id === searchQuestionId);
+        if (inSearch) return inSearch;
+      }
+      return filteredQuestions[0] ?? null;
+    }
     if (session.currentQuestionId) {
       const inFiltered = filteredQuestions.find((q) => q.id === session.currentQuestionId);
       if (inFiltered) return inFiltered;
     }
     return filteredQuestions[0] ?? null;
-  }, [deepLinkQuestionId, questionIndex, session.currentQuestionId, filteredQuestions]);
+  }, [
+    deepLinkQuestionId,
+    filteredQuestions,
+    hasActiveSearch,
+    questionIndex,
+    searchQuestionId,
+    session.currentQuestionId,
+  ]);
+
+  // Keep browser URL synced with the active question during search mode
+  useEffect(() => {
+    if (isLoading || deepLinkQuestionId) return;
+    if (activeQuestion) {
+      const nextPath = formatQuestionPath(activeQuestion.id);
+      if (window.location.pathname !== nextPath) {
+        window.history.replaceState(null, "", nextPath);
+      }
+    }
+  }, [activeQuestion, deepLinkQuestionId, isLoading]);
 
   const currentFilteredIdx = useMemo(() => {
     if (!activeQuestion) return -1;
@@ -211,6 +261,15 @@ export function App() {
 
   const navigateInSession = useCallback(
     (targetQuestionId: string, targetFilter?: FilterMode) => {
+      // When browsing keyword search results without switching filter tab, preserve normal session position
+      if (hasActiveSearch && targetFilter === undefined) {
+        setDeepLinkQuestionId(null);
+        setDeepLinkMissingId(null);
+        setSearchQuestionId(targetQuestionId);
+        window.history.replaceState(null, "", formatQuestionPath(targetQuestionId));
+        return;
+      }
+
       const nextFilter = targetFilter ?? session.activeFilter;
       const now = Date.now();
       const nextSession: SessionState = {
@@ -228,13 +287,21 @@ export function App() {
       persistSession(nextSession);
       window.history.replaceState(null, "", formatQuestionPath(targetQuestionId));
     },
-    [persistSession, session.activeFilter, session.lastByFilter]
+    [hasActiveSearch, persistSession, session.activeFilter, session.lastByFilter]
   );
+
+  const handleSearchQueryChange = useCallback((nextQuery: string) => {
+    setDeepLinkQuestionId(null);
+    setDeepLinkMissingId(null);
+    setSearchQuery(nextQuery);
+    setSearchQuestionId(null);
+  }, []);
 
   const handleSelectFilter = useCallback(
     (nextFilter: FilterMode) => {
       setDeepLinkQuestionId(null);
       setDeepLinkMissingId(null);
+      setSearchQuestionId(null);
       const nextList = getFilteredQuestions(questions, nextFilter, progressMap);
       const remembered = session.lastByFilter[nextFilter];
       const nextId =
@@ -252,13 +319,15 @@ export function App() {
         updatedAt: Date.now(),
       };
       persistSession(nextSession);
-      if (nextId) {
-        window.history.replaceState(null, "", formatQuestionPath(nextId));
-      } else {
-        window.history.replaceState(null, "", "/");
+      if (!hasActiveSearch) {
+        if (nextId) {
+          window.history.replaceState(null, "", formatQuestionPath(nextId));
+        } else {
+          window.history.replaceState(null, "", "/");
+        }
       }
     },
-    [persistSession, progressMap, questions, session.lastByFilter]
+    [hasActiveSearch, persistSession, progressMap, questions, session.lastByFilter]
   );
 
   const enqueueProgressWrite = useCallback(
@@ -299,9 +368,8 @@ export function App() {
         return next;
       });
 
-      // If user was viewing via deep link and answered, keep deep-link state unless they continue,
-      // or if in normal study mode, refresh session timestamp and currentQuestionId
-      if (!deepLinkQuestionId) {
+      // If user was viewing via deep link or keyword search, don't overwrite normal study bookmark
+      if (!deepLinkQuestionId && !hasActiveSearch) {
         persistSession({
           ...session,
           currentQuestionId: questionId,
@@ -317,7 +385,14 @@ export function App() {
         recordAnswer(questionId, choiceKey, isCorrect, now)
       );
     },
-    [activeQuestion, deepLinkQuestionId, enqueueProgressWrite, persistSession, session]
+    [
+      activeQuestion,
+      deepLinkQuestionId,
+      enqueueProgressWrite,
+      hasActiveSearch,
+      persistSession,
+      session,
+    ]
   );
 
   const handleRetryAnswer = useCallback(() => {
@@ -373,14 +448,32 @@ export function App() {
   const handleJumpToRecent = useCallback(() => {
     if (!recentProgress) return;
     const targetId = recentProgress.questionId;
+    if (filteredQuestions.some((q) => q.id === targetId)) {
+      navigateInSession(targetId);
+      return;
+    }
+    setSearchQuery("");
+    setSearchQuestionId(null);
     const currentList = getFilteredQuestions(questions, session.activeFilter, progressMap);
     if (currentList.some((q) => q.id === targetId)) {
-      navigateInSession(targetId);
+      navigateInSession(targetId, session.activeFilter);
+      if (hasActiveSearch) {
+        showToast(`Wyczyszczono wyszukiwanie, aby otworzyć #${targetId}`);
+      }
     } else {
       navigateInSession(targetId, "all");
       showToast(`Przełączono na „Wszystkie”, aby otworzyć #${targetId}`);
     }
-  }, [navigateInSession, progressMap, questions, recentProgress, session.activeFilter, showToast]);
+  }, [
+    filteredQuestions,
+    hasActiveSearch,
+    navigateInSession,
+    progressMap,
+    questions,
+    recentProgress,
+    session.activeFilter,
+    showToast,
+  ]);
 
   const handleReturnFromDeepLink = useCallback(() => {
     setDeepLinkQuestionId(null);
@@ -398,10 +491,18 @@ export function App() {
 
   const handleCommitDeepLinkAsSession = useCallback(() => {
     if (!deepLinkQuestionId) return;
-    const inCurrentFilter = filteredQuestions.some((q) => q.id === deepLinkQuestionId);
+    setSearchQuery("");
+    setSearchQuestionId(null);
+    const inCurrentFilter = baseFilteredQuestions.some((q) => q.id === deepLinkQuestionId);
     navigateInSession(deepLinkQuestionId, inCurrentFilter ? session.activeFilter : "all");
     showToast(`Zapisano pytanie #${deepLinkQuestionId} jako bieżące`);
-  }, [deepLinkQuestionId, filteredQuestions, navigateInSession, session.activeFilter, showToast]);
+  }, [
+    baseFilteredQuestions,
+    deepLinkQuestionId,
+    navigateInSession,
+    session.activeFilter,
+    showToast,
+  ]);
 
   const handleJumpToQuestionId = useCallback(
     (targetId: string) => {
@@ -409,6 +510,8 @@ export function App() {
       if (inCurrent) {
         navigateInSession(targetId);
       } else {
+        setSearchQuery("");
+        setSearchQuestionId(null);
         navigateInSession(targetId, "all");
         showToast(`Przełączono widok na „Wszystkie”, aby otworzyć #${targetId}`);
       }
@@ -559,6 +662,10 @@ export function App() {
         onOpenStats={() => setIsStatsOpen(true)}
         recentResumeQuestionId={recentResumeId}
         onJumpToRecent={handleJumpToRecent}
+        searchQuery={searchQuery}
+        onSearchQueryChange={handleSearchQueryChange}
+        searchMatchCount={filteredQuestions.length}
+        suggestedTopics={suggestedTopics}
       />
 
       <main className="mx-auto max-w-2xl space-y-3 px-3 pt-3 pb-24">
@@ -601,13 +708,47 @@ export function App() {
             <QuestionCard
               question={activeQuestion}
               progress={progressMap.get(activeQuestion.id)}
+              searchMeta={searchMeta[activeQuestion.id]}
               onSelectAnswer={handleSelectAnswer}
               onRetryAnswer={handleRetryAnswer}
               onToggleReview={handleToggleReview}
               onToggleExplanation={handleToggleExplanation}
               onShare={handleShare}
+              onSelectTag={(tag) => {
+                handleSearchQueryChange(tag);
+                showToast(`Filtrowanie: „${tag}”`);
+              }}
             />
           </>
+        ) : hasActiveSearch ? (
+          <div className="flex flex-col items-center gap-3 rounded-2xl border border-slate-800 bg-slate-900/60 p-8 text-center">
+            <Search className="h-8 w-8 text-slate-500" />
+            <p className="text-sm font-medium text-slate-200">
+              Brak pytań pasujących do „{searchQuery.trim()}” w widoku „
+              {FILTER_LABELS[session.activeFilter]}”.
+            </p>
+            <p className="text-xs text-slate-400">
+              Spróbuj krótszego hasła, innego synonimu albo wyszukaj we wszystkich pytaniach.
+            </p>
+            <div className="flex flex-wrap justify-center gap-2">
+              <button
+                type="button"
+                onClick={() => handleSearchQueryChange("")}
+                className="min-h-[42px] rounded-xl bg-amber-500 px-4 py-2 text-xs font-semibold text-slate-950"
+              >
+                Wyczyść wyszukiwanie
+              </button>
+              {session.activeFilter !== "all" && (
+                <button
+                  type="button"
+                  onClick={() => handleSelectFilter("all")}
+                  className="min-h-[42px] rounded-xl border border-slate-700 bg-slate-800 px-4 py-2 text-xs font-semibold text-slate-200"
+                >
+                  Szukaj we wszystkich
+                </button>
+              )}
+            </div>
+          </div>
         ) : (
           <div className="flex flex-col items-center gap-3 rounded-2xl border border-slate-800 bg-slate-900/60 p-8 text-center">
             <Compass className="h-8 w-8 text-slate-500" />
@@ -646,8 +787,10 @@ export function App() {
           isOpen={isJumpOpen}
           onClose={() => setIsJumpOpen(false)}
           activeFilter={session.activeFilter}
+          activeSearchQuery={searchQuery}
           filteredQuestions={filteredQuestions}
           allQuestions={questions}
+          searchIndex={searchIndex}
           currentQuestionId={activeQuestion.id}
           progressMap={progressMap}
           recentProgress={recentProgress}
@@ -656,6 +799,7 @@ export function App() {
             if (target) navigateInSession(target.id);
           }}
           onJumpToQuestionId={handleJumpToQuestionId}
+          onApplySessionSearch={handleSearchQueryChange}
         />
       )}
 
