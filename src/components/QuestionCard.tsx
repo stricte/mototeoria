@@ -29,16 +29,38 @@ export function QuestionCard({
   onToggleExplanation,
   onShare,
 }: QuestionCardProps) {
-  const [isRetrying, setIsRetrying] = useState(false);
+  const [retryingQuestionId, setRetryingQuestionId] = useState<string | null>(null);
+  const [pendingSelection, setPendingSelection] = useState<{
+    questionId: string;
+    choiceKey: string;
+    previousProgress: QuestionProgress | undefined;
+  } | null>(null);
 
   useEffect(() => {
-    setIsRetrying(false);
+    setRetryingQuestionId(null);
+    setPendingSelection(null);
   }, [question.id]);
 
+  const isRetrying = retryingQuestionId === question.id;
+  const activePending =
+    pendingSelection &&
+    pendingSelection.questionId === question.id &&
+    pendingSelection.previousProgress === progress
+      ? pendingSelection
+      : null;
+
   const hasSavedAnswer = Boolean(progress && progress.lastAnswer !== null);
-  const showFeedback = hasSavedAnswer && !isRetrying;
-  const selectedChoice = showFeedback ? progress?.lastAnswer ?? null : null;
-  const isCorrect = showFeedback ? Boolean(progress?.isCorrect) : null;
+  const showFeedback = !isRetrying && (activePending !== null || hasSavedAnswer);
+  const selectedChoice = showFeedback
+    ? activePending
+      ? activePending.choiceKey
+      : (progress?.lastAnswer ?? null)
+    : null;
+  const isCorrect = showFeedback
+    ? activePending
+      ? activePending.choiceKey === question.answer
+      : Boolean(progress?.isCorrect)
+    : null;
   const needsReview = Boolean(progress?.needsReview);
   const needsExplanation = Boolean(progress?.needsExplanation);
 
@@ -110,7 +132,12 @@ export function QuestionCard({
               type="button"
               disabled={showFeedback}
               onClick={() => {
-                setIsRetrying(false);
+                setRetryingQuestionId(null);
+                setPendingSelection({
+                  questionId: question.id,
+                  choiceKey: key,
+                  previousProgress: progress,
+                });
                 onSelectAnswer(key);
               }}
               className={`flex min-h-[54px] w-full items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-left transition active:scale-[0.98] disabled:cursor-default disabled:active:scale-100 ${buttonStyle}`}
@@ -151,7 +178,10 @@ export function QuestionCard({
 
           <button
             type="button"
-            onClick={() => setIsRetrying(true)}
+            onClick={() => {
+              setRetryingQuestionId(question.id);
+              setPendingSelection(null);
+            }}
             className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-slate-900/80 px-2.5 py-1 text-xs font-medium text-slate-200 ring-1 ring-white/10 transition active:scale-95 hover:bg-slate-800"
           >
             <RotateCcw className="h-3.5 w-3.5" />

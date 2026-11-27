@@ -100,6 +100,29 @@ export async function getProgress(questionId: string): Promise<QuestionProgress 
   }
 }
 
+export function applyAnswerToProgress(
+  existing: QuestionProgress | undefined,
+  questionId: string,
+  choiceKey: string,
+  isCorrect: boolean,
+  now = Date.now()
+): QuestionProgress {
+  const base = existing ?? createEmptyProgress(questionId, now);
+
+  return {
+    ...base,
+    lastAnswer: choiceKey,
+    isCorrect,
+    answeredAt: now,
+    firstAnsweredAt: base.firstAnsweredAt ?? now,
+    attempts: base.attempts + 1,
+    wrongCount: isCorrect ? base.wrongCount : base.wrongCount + 1,
+    // Wrong answers go to review; answering correctly NEVER auto-clears needsReview
+    needsReview: isCorrect ? base.needsReview : true,
+    updatedAt: now,
+  };
+}
+
 export async function recordAnswer(
   questionId: string,
   choiceKey: string,
@@ -109,20 +132,8 @@ export async function recordAnswer(
   const db = await openAppDb();
   try {
     const tx = db.transaction("progress", "readwrite");
-    const existing = (await tx.store.get(questionId)) ?? createEmptyProgress(questionId, now);
-
-    const updated: QuestionProgress = {
-      ...existing,
-      lastAnswer: choiceKey,
-      isCorrect,
-      answeredAt: now,
-      firstAnsweredAt: existing.firstAnsweredAt ?? now,
-      attempts: existing.attempts + 1,
-      wrongCount: isCorrect ? existing.wrongCount : existing.wrongCount + 1,
-      // Wrong answers go to review; answering correctly NEVER auto-clears needsReview
-      needsReview: isCorrect ? existing.needsReview : true,
-      updatedAt: now,
-    };
+    const existing = await tx.store.get(questionId);
+    const updated = applyAnswerToProgress(existing, questionId, choiceKey, isCorrect, now);
 
     await tx.store.put(updated);
     await tx.done;
