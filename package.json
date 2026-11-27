@@ -11,7 +11,8 @@
     "typecheck": "tsc --noEmit",
     "cf:build": "cf build",
     "cf:deploy": "cf deploy",
-    "media:upload": "node scripts/upload-r2.mjs"
+    "media:upload": "node scripts/upload-r2.mjs",
+    "meta:extract": "node scripts/extract-search-meta.mjs"
   },
   "dependencies": {
     "idb": "^8.0.3",
