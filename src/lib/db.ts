@@ -143,6 +143,39 @@ export async function recordAnswer(
   }
 }
 
+export function clearAnswerFromProgress(
+  existing: QuestionProgress | undefined,
+  questionId: string,
+  now = Date.now()
+): QuestionProgress {
+  const base = existing ?? createEmptyProgress(questionId, now);
+
+  return {
+    ...base,
+    lastAnswer: null,
+    isCorrect: null,
+    updatedAt: now,
+  };
+}
+
+export async function clearAnswer(
+  questionId: string,
+  now = Date.now()
+): Promise<QuestionProgress> {
+  const db = await openAppDb();
+  try {
+    const tx = db.transaction("progress", "readwrite");
+    const existing = await tx.store.get(questionId);
+    const updated = clearAnswerFromProgress(existing, questionId, now);
+
+    await tx.store.put(updated);
+    await tx.done;
+    return updated;
+  } finally {
+    db.close();
+  }
+}
+
 export async function setNeedsReview(
   questionId: string,
   needsReview: boolean,
