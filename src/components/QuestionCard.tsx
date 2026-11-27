@@ -6,29 +6,34 @@ import {
   HelpCircle,
   RotateCcw,
   Share2,
+  Tag,
   XCircle,
 } from "lucide-react";
 import { formatTimestampPl } from "../lib/catalog";
-import type { Question, QuestionProgress } from "../types";
+import type { Question, QuestionProgress, QuestionSearchMeta } from "../types";
 
 interface QuestionCardProps {
   question: Question;
   progress: QuestionProgress | undefined;
+  searchMeta?: QuestionSearchMeta;
   onSelectAnswer: (choiceKey: string) => void;
   onRetryAnswer: () => void;
   onToggleReview: (nextNeedsReview: boolean) => void;
   onToggleExplanation: (nextNeedsExplanation: boolean) => void;
   onShare: () => void;
+  onSelectTag?: (tag: string) => void;
 }
 
 export function QuestionCard({
   question,
   progress,
+  searchMeta,
   onSelectAnswer,
   onRetryAnswer,
   onToggleReview,
   onToggleExplanation,
   onShare,
+  onSelectTag,
 }: QuestionCardProps) {
   const showFeedback = Boolean(progress && progress.lastAnswer !== null);
   const selectedChoice = showFeedback ? (progress?.lastAnswer ?? null) : null;
@@ -150,6 +155,36 @@ export function QuestionCard({
           </button>
         </div>
       )}
+
+      {showFeedback &&
+        searchMeta &&
+        (searchMeta.signs.length > 0 || searchMeta.tags.length > 0) && (
+          <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+            <Tag className="h-3 w-3 shrink-0 text-slate-500" aria-hidden="true" />
+            {searchMeta.signs.slice(0, 5).map((sign) => (
+              <button
+                key={`sign-${sign}`}
+                type="button"
+                onClick={() => onSelectTag?.(sign)}
+                title={`Filtruj pytania ze znakiem ${sign}`}
+                className="rounded-md border border-sky-500/30 bg-sky-500/10 px-2 py-0.5 text-[11px] font-medium text-sky-300 transition hover:bg-sky-500/20"
+              >
+                {sign}
+              </button>
+            ))}
+            {searchMeta.tags.slice(0, 6).map((tag) => (
+              <button
+                key={`tag-${tag}`}
+                type="button"
+                onClick={() => onSelectTag?.(tag)}
+                title={`Filtruj pytania z tematem „${tag}”`}
+                className="rounded-md border border-slate-800 bg-slate-900/80 px-2 py-0.5 text-[11px] text-slate-300 transition hover:border-amber-500/40 hover:text-amber-200"
+              >
+                {tag}
+              </button>
+            ))}
+          </div>
+        )}
 
       <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-slate-800/80">
         <button

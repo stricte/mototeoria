@@ -1,19 +1,23 @@
-import { ArrowRight, History, Search, X } from "lucide-react";
+import { ArrowRight, Filter, History, Search, X } from "lucide-react";
 import { useMemo, useState } from "react";
 import { FILTER_LABELS, formatTimestampPl } from "../lib/catalog";
+import { type SearchIndex, searchQuestions } from "../lib/search";
 import type { FilterMode, Question, QuestionProgress } from "../types";
 
 interface JumpSheetProps {
   isOpen: boolean;
   onClose: () => void;
   activeFilter: FilterMode;
+  activeSearchQuery: string;
   filteredQuestions: Question[];
   allQuestions: Question[];
+  searchIndex: SearchIndex;
   currentQuestionId: string;
   progressMap: Map<string, QuestionProgress>;
   recentProgress: QuestionProgress | null;
   onJumpToFilteredIndex: (index: number) => void;
   onJumpToQuestionId: (questionId: string) => void;
+  onApplySessionSearch: (query: string) => void;
 }
 
 function getStatusDotClass(progress: QuestionProgress | undefined): string {
@@ -29,13 +33,16 @@ export function JumpSheet({
   isOpen,
   onClose,
   activeFilter,
+  activeSearchQuery,
   filteredQuestions,
   allQuestions,
+  searchIndex,
   currentQuestionId,
   progressMap,
   recentProgress,
   onJumpToFilteredIndex,
   onJumpToQuestionId,
+  onApplySessionSearch,
 }: JumpSheetProps) {
   const [positionInput, setPositionInput] = useState("");
   const [officialIdInput, setOfficialIdInput] = useState("");
@@ -45,15 +52,21 @@ export function JumpSheet({
 
   const allIdSet = useMemo(() => new Set(allQuestions.map((q) => q.id)), [allQuestions]);
 
+  const filteredIdxById = useMemo(() => {
+    const map = new Map<string, number>();
+    filteredQuestions.forEach((q, idx) => map.set(q.id, idx));
+    return map;
+  }, [filteredQuestions]);
+
   const listItems = useMemo(() => {
-    const query = searchInput.trim().toLowerCase();
+    const query = searchInput.trim();
     if (!query) return filteredQuestions;
-    return filteredQuestions.filter(
-      (q) => q.id.toLowerCase().includes(query) || q.text.toLowerCase().includes(query)
-    );
-  }, [filteredQuestions, searchInput]);
+    return searchQuestions(filteredQuestions, query, searchIndex).map((m) => m.question);
+  }, [filteredQuestions, searchIndex, searchInput]);
 
   if (!isOpen) return null;
+
+  const trimmedSearch = searchInput.trim();
 
   const handlePositionSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -79,6 +92,13 @@ export function JumpSheet({
     onClose();
   };
 
+  const handleApplyAsSessionFilter = () => {
+    if (!trimmedSearch) return;
+    onApplySessionSearch(trimmedSearch);
+    setSearchInput("");
+    onClose();
+  };
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 backdrop-blur-xs sm:items-center sm:p-4"
@@ -91,7 +111,9 @@ export function JumpSheet({
           <div>
             <h2 className="text-base font-semibold text-slate-100">Skocz do pytania</h2>
             <p className="text-xs text-slate-400">
-              Widok: {FILTER_LABELS[activeFilter]} ({filteredQuestions.length})
+              Widok: {FILTER_LABELS[activeFilter]}
+              {activeSearchQuery.trim() ? ` · „${activeSearchQuery.trim()}”` : ""} (
+              {filteredQuestions.length})
             </p>
           </div>
           <button
@@ -169,25 +191,41 @@ export function JumpSheet({
             </p>
           )}
 
-          <div className="relative">
-            <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-500" />
-            <input
-              type="search"
-              value={searchInput}
-              onChange={(e) => {
-                setSearchInput(e.target.value);
-                setVisibleLimit(80);
-              }}
-              placeholder="Szukaj po treści lub numerze na liście..."
-              className="min-h-[42px] w-full rounded-xl border border-slate-800 bg-slate-900 pr-3 pl-9 text-sm text-slate-100 placeholder:text-slate-500 focus:border-amber-400 focus:outline-none"
-            />
+          <div className="space-y-2">
+            <div className="relative">
+              <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-500" />
+              <input
+                type="search"
+                value={searchInput}
+                onChange={(e) => {
+                  setSearchInput(e.target.value);
+                  setVisibleLimit(80);
+                }}
+                placeholder="Szukaj po temacie, znaku, treści lub numerze (np. policjant)..."
+                className="min-h-[42px] w-full rounded-xl border border-slate-800 bg-slate-900 pr-3 pl-9 text-sm text-slate-100 placeholder:text-slate-500 focus:border-amber-400 focus:outline-none"
+              />
+            </div>
+
+            {trimmedSearch && listItems.length > 0 && (
+              <button
+                type="button"
+                onClick={handleApplyAsSessionFilter}
+                className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/15 px-3 py-2 text-xs font-semibold text-amber-200 transition active:scale-[0.99] hover:bg-amber-500/25"
+              >
+                <Filter className="h-3.5 w-3.5" />
+                <span>
+                  Filtruj sesję nauki dla „{trimmedSearch}” ({listItems.length})
+                </span>
+              </button>
+            )}
           </div>
 
           <div className="space-y-1.5">
             {listItems.slice(0, visibleLimit).map((q) => {
-              const idxInFilter = filteredQuestions.findIndex((item) => item.id === q.id);
+              const idxInFilter = filteredIdxById.get(q.id) ?? 0;
               const prog = progressMap.get(q.id);
               const isCurrent = q.id === currentQuestionId;
+              const meta = searchIndex.byId.get(q.id)?.meta;
 
               return (
                 <button
@@ -216,6 +254,26 @@ export function JumpSheet({
                       </span>
                     </div>
                     <p className="mt-0.5 line-clamp-2 text-xs text-slate-200">{q.text}</p>
+                    {trimmedSearch && meta && (meta.signs.length > 0 || meta.tags.length > 0) && (
+                      <div className="mt-1 flex flex-wrap gap-1">
+                        {meta.signs.slice(0, 2).map((sign) => (
+                          <span
+                            key={sign}
+                            className="rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-medium text-sky-300"
+                          >
+                            {sign}
+                          </span>
+                        ))}
+                        {meta.tags.slice(0, 3).map((tag) => (
+                          <span
+                            key={tag}
+                            className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-400"
+                          >
+                            {tag}
+                          </span>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 </button>
               );
