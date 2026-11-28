@@ -51,13 +51,53 @@ const SAMPLE_QUESTIONS: Question[] = [
   },
   {
     id: "800",
-    text: "Jak powinieneś się zachować widząc pojazd na sygnałach świetlnych?",
+    text: "Jak powinieneś się zachować widząc ambulans na sygnałach świetlnych?",
     section: "specjalistyczny",
     points: 3,
     choices: { A: "Ustąpić pierwszeństwa", B: "Przyspieszyć", C: "Zatrąbić" },
     answer: "A",
     sourceMedia: "ambulance.jpg",
     media: "media/2222222222222222.jpg",
+  },
+  {
+    id: "1133",
+    text: "Czy w przedstawionej sytuacji masz obowiązek zmniejszyć prędkość, aby umożliwić kierującemu autobusem włączenie się do ruchu?",
+    section: "podstawowy",
+    points: 3,
+    choices: { T: "Tak", N: "Nie" },
+    answer: "T",
+    sourceMedia: "bus.mp4",
+    media: "media/3333333333333333.mp4",
+  },
+  {
+    id: "1482",
+    text: "Czy w tej sytuacji wyprzedzanie przed przejazdem kolejowym jest zabronione?",
+    section: "podstawowy",
+    points: 3,
+    choices: { T: "Tak", N: "Nie" },
+    answer: "T",
+    sourceMedia: "rail.jpg",
+    media: "media/4444444444444444.jpg",
+  },
+  {
+    id: "3232",
+    text: "Czy kierujący pojazdem po spożyciu alkoholu może mieć trudności w wykonywaniu czynności?",
+    section: "podstawowy",
+    points: 2,
+    choices: { T: "Tak", N: "Nie" },
+    answer: "T",
+    sourceMedia: null,
+    media: null,
+  },
+  {
+    id: "3673",
+    text: "Czy po udzieleniu pomocy rannym wolno Ci oddalić się przed przybyciem Policji?",
+    section: "podstawowy",
+    points: 1,
+    choices: { T: "Tak", N: "Nie" },
+    answer: "N",
+    sourceMedia: "crash.jpg",
+    media: "media/5555555555555555.jpg",
   },
 ];
 
@@ -105,9 +145,29 @@ const SAMPLE_META: Record<string, QuestionSearchMeta> = {
     summary: "Sygnalizator nadaje światło czerwone wraz z zieloną strzałką warunkową w prawo (S-2).",
   },
   "800": {
-    tags: ["pojazd uprzywilejowany", "pierwszeństwo", "skrzyżowanie"],
+    tags: ["pojazd uprzywilejowany", "ambulans", "pierwszeństwo", "skrzyżowanie"],
     signs: ["B-20"],
-    summary: "Na skrzyżowanie wjeżdża pojazd uprzywilejowany z włączonymi światłami błyskowymi.",
+    summary: "Na skrzyżowanie wjeżdża ambulans z włączonymi światłami błyskowymi.",
+  },
+  "1133": {
+    tags: ["autobus", "włączanie się do ruchu", "obszar zabudowany", "pas ruchu"],
+    signs: [],
+    summary: "Kierujący mija zielony autobus przygotowujący się do ruszenia z przystanku.",
+  },
+  "1482": {
+    tags: ["przejazd kolejowy", "wyprzedzanie", "torowisko", "zatrzymanie"],
+    signs: ["G-3"],
+    summary: "Dojazd do przejazdu kolejowego bez zapór przez torowisko.",
+  },
+  "3232": {
+    tags: ["alkohol", "czas reakcji", "bezpieczeństwo ruchu drogowego"],
+    signs: [],
+    summary: "Pytanie teoretyczne o wpływ alkoholu na kierującego i stopień koncentracji.",
+  },
+  "3673": {
+    tags: ["wypadek", "kolizja", "policja", "pierwsza pomoc"],
+    signs: [],
+    summary: "Skutek wypadku drogowego z udziałem samochodu osobowego oraz przyczepy.",
   },
 };
 
@@ -133,30 +193,42 @@ describe("Polish keyword search engine", () => {
 
     expect(stemPolishToken("dziecko")).toBe("dzieck");
     expect(stemPolishToken("dzieci")).toBe("dzieck");
+
+    // "kierowanie" must not collapse onto "kierowca"
+    expect(stemPolishToken("kierowanie")).toBe("kierowan");
+    expect(stemPolishToken("kierowca")).toBe("kierowc");
   });
 
-  it("finds visual-only police questions via base form, inflections, synonyms, and ranks direct matches first", () => {
+  it("finds visual-only police questions via base form and inflections without false positives", () => {
     const base = searchQuestions(SAMPLE_QUESTIONS, "policjant", index);
-    expect(base.map((m) => m.question.id)).toEqual(["201", "109"]);
-    // Direct "policjant" tag (#201) outranks synonym "kierowanie ruchem" (#109)
-    expect(base[0].score).toBeGreaterThan(base[1].score);
+    expect(base.map((m) => m.question.id)).toEqual(["201"]);
     expect(base[0].matchedViaMeta).toBe(true);
 
-    // Inflected Polish forms
-    expect(searchQuestions(SAMPLE_QUESTIONS, "policjantem", index)[0]?.question.id).toBe("201");
-    expect(searchQuestions(SAMPLE_QUESTIONS, "policjanci", index)[0]?.question.id).toBe("201");
-    expect(searchQuestions(SAMPLE_QUESTIONS, "policja", index)[0]?.question.id).toBe("201");
+    // Inflected Polish forms & prefix typing
+    expect(searchQuestions(SAMPLE_QUESTIONS, "policjantem", index).map((m) => m.question.id)).toEqual(
+      ["201"]
+    );
+    expect(searchQuestions(SAMPLE_QUESTIONS, "policjanci", index).map((m) => m.question.id)).toEqual(
+      ["201"]
+    );
+    expect(searchQuestions(SAMPLE_QUESTIONS, "policj", index).map((m) => m.question.id)).toEqual(
+      expect.arrayContaining(["201", "3673"])
+    );
 
-    // Prefix typing while user is still typing
-    expect(searchQuestions(SAMPLE_QUESTIONS, "policj", index)[0]?.question.id).toBe("201");
+    // Regression: separate "kierujący" + "ruchu" (#1133, #3232) must NEVER match "policjant" or "kierowanie ruchem"
+    const trafficControl = searchQuestions(SAMPLE_QUESTIONS, "kierowanie ruchem", index);
+    expect(trafficControl.map((m) => m.question.id)).toEqual(expect.arrayContaining(["201", "109"]));
+    expect(trafficControl.map((m) => m.question.id)).not.toContain("1133");
+    expect(trafficControl.map((m) => m.question.id)).not.toContain("3232");
   });
 
-  it("matches visual-only tram questions even when question text is generic", () => {
+  it("matches visual-only tram questions without pulling in railway crossings via 'torowisko'", () => {
     const results = searchQuestions(SAMPLE_QUESTIONS, "tramwajem", index);
     expect(results.map((m) => m.question.id)).toEqual(["99"]);
+    expect(results.map((m) => m.question.id)).not.toContain("1482");
   });
 
-  it("matches road sign codes with or without hyphen and case-insensitively", () => {
+  it("matches road sign codes with or without hyphen and avoids short prefix false positives like stop -> stopień", () => {
     expect(searchQuestions(SAMPLE_QUESTIONS, "S-2", index).map((m) => m.question.id)).toContain(
       "475"
     );
@@ -166,14 +238,21 @@ describe("Polish keyword search engine", () => {
     expect(searchQuestions(SAMPLE_QUESTIONS, "B-20", index)[0]?.question.id).toBe("800");
     expect(searchQuestions(SAMPLE_QUESTIONS, "b20", index)[0]?.question.id).toBe("800");
     expect(searchQuestions(SAMPLE_QUESTIONS, "d17", index)[0]?.question.id).toBe("99");
+
+    // "stop" must match STOP / B-20 (#109, #800), NOT "stopień" (#3232)
+    const stopMatches = searchQuestions(SAMPLE_QUESTIONS, "stop", index).map((m) => m.question.id);
+    expect(stopMatches).toEqual(expect.arrayContaining(["109", "800"]));
+    expect(stopMatches).not.toContain("3232");
   });
 
-  it("expands domain synonyms like karetka -> pojazd uprzywilejowany and zebra -> przejście dla pieszych", () => {
+  it("expands domain synonyms accurately without broad false positives", () => {
     const ambulance = searchQuestions(SAMPLE_QUESTIONS, "karetka", index);
     expect(ambulance.map((m) => m.question.id)).toEqual(["800"]);
 
-    const zebra = searchQuestions(SAMPLE_QUESTIONS, "zebra", index);
-    expect(zebra.map((m) => m.question.id)).toEqual(expect.arrayContaining(["109", "475"]));
+    // "zebra" matches przejście dla pieszych (#109, #475), NOT "pas ruchu" (#1133)
+    const zebra = searchQuestions(SAMPLE_QUESTIONS, "zebra", index).map((m) => m.question.id);
+    expect(zebra).toEqual(expect.arrayContaining(["109", "475"]));
+    expect(zebra).not.toContain("1133");
   });
 
   it("tolerates single typos on longer keywords", () => {
@@ -192,8 +271,10 @@ describe("Polish keyword search engine", () => {
   it("computes suggested topics with live counts", () => {
     const topics = getSuggestedTopics(SAMPLE_QUESTIONS, index);
     const policeTopic = topics.find((t) => t.query === "policjant");
+    const trafficControlTopic = topics.find((t) => t.query === "kierowanie ruchem");
     const tramTopic = topics.find((t) => t.query === "tramwaj");
-    expect(policeTopic?.count).toBe(2);
+    expect(policeTopic?.count).toBe(1);
+    expect(trafficControlTopic?.count).toBe(2);
     expect(tramTopic?.count).toBe(1);
   });
 });

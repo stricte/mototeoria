@@ -8,12 +8,16 @@ export interface IndexedQuestion {
   tagPhrases: string[];
   tagTokens: string[];
   tagStems: Set<string>;
+  tagStemSeqs: string[][];
   textTokens: string[];
   textStems: Set<string>;
+  textStemSeq: string[];
   choiceTokens: string[];
   choiceStems: Set<string>;
+  choiceStemSeqs: string[][];
   summaryTokens: string[];
   summaryStems: Set<string>;
+  summaryStemSeq: string[];
 }
 
 export interface SearchIndex {
@@ -60,13 +64,16 @@ export function normalizePolish(input: string): string {
     .replace(/[\u0300-\u036f]/g, "");
 }
 
+function extractRawTokens(input: string): string[] {
+  return normalizePolish(input).match(/[a-z0-9]+(?:-[a-z0-9]+)*/g) ?? [];
+}
+
 /**
  * Tokenizes normalized text while preserving road sign codes like "b-20" or "d-6b".
  */
 export function tokenize(input: string): string[] {
-  const norm = normalizePolish(input);
-  const raw = norm.match(/[a-z0-9]+(?:-[a-z0-9]+)*/g);
-  if (!raw) return [];
+  const raw = extractRawTokens(input);
+  if (raw.length === 0) return [];
 
   const tokens: string[] = [];
   for (const tok of raw) {
@@ -112,6 +119,10 @@ const POLISH_IRREGULAR_STEMS: Record<string, string> = {
   ustapieniu: "ustap",
   ustepowac: "ustap",
   ustepujac: "ustap",
+  kierowanie: "kierowan",
+  kierowania: "kierowan",
+  kierowaniu: "kierowan",
+  kierowaniem: "kierowan",
 };
 
 // Ordered longest-first for greedy suffix stripping
@@ -208,35 +219,22 @@ export function stemPolishToken(token: string): string {
 }
 
 /**
- * Bidirectional synonym groups tailored for Polish driving license exam (kat. A).
- * Kept focused to boost recall without polluting unrelated searches.
+ * Tight bidirectional synonym groups tailored for Polish driving license exam (kat. A).
+ * Multi-word phrases are matched ONLY as contiguous sequences within a single field
+ * to prevent cross-sentence false positives (e.g. "kierujący ... ruchu").
  */
 const RAW_SYNONYM_GROUPS: readonly (readonly string[])[] = [
-  [
-    "policjant",
-    "policja",
-    "funkcjonariusz",
-    "kierowanie ruchem",
-    "kierujacy ruchem",
-    "sygnaly reczne",
-    "osoba uprawniona",
-    "mundurowy",
-  ],
-  [
-    "karetka",
-    "ambulans",
-    "pogotowie",
-    "straz pozarna",
-    "pojazd uprzywilejowany",
-  ],
+  ["policjant", "funkcjonariusz", "mundurowy"],
+  ["kierowanie ruchem", "kierujacy ruchem", "sygnaly reczne", "osoba uprawniona"],
+  ["karetka", "ambulans", "pogotowie"],
   ["rondo", "ruch okrezny", "skrzyzowanie o ruchu okreznym", "c-12"],
-  ["zebra", "pasy", "przejscie dla pieszych", "d-6", "d-6b"],
+  ["zebra", "przejscie dla pieszych", "d-6", "d-6b"],
   ["stop", "b-20", "znak stop"],
   ["ustap", "ustapienie pierwszenstwa", "a-7"],
   ["swiatla", "sygnalizator", "sygnalizacja swietlna", "s-1", "s-2", "s-3"],
   ["strzalka", "strzalka warunkowa", "s-2", "sygnalizator kierunkowy", "s-3"],
-  ["tramwaj", "torowisko", "przejazd tramwajowy", "przystanek tramwajowy", "d-17"],
-  ["pociag", "przejazd kolejowy", "rogatki", "zapory", "krzyz sw andrzeja", "g-3", "g-4"],
+  ["tramwaj", "przejazd tramwajowy", "przystanek tramwajowy", "d-17"],
+  ["pociag", "przejazd kolejowy", "rogatki", "krzyz sw andrzeja", "g-3", "g-4"],
   ["rower", "rowerzysta", "droga dla rowerow", "sciezka rowerowa", "c-13", "d-6a"],
   ["motocykl", "motocyklista", "jednoslad"],
   ["dziecko", "dzieci", "szkola", "agatka", "t-27", "a-17"],
@@ -252,7 +250,7 @@ const RAW_SYNONYM_GROUPS: readonly (readonly string[])[] = [
   ["strefa ruchu", "d-52"],
   ["obszar zabudowany", "d-42", "teren zabudowany"],
   ["tunel", "d-37"],
-  ["holowanie", "awaria", "trojkat ostrzegawczy"],
+  ["holowanie", "trojkat ostrzegawczy"],
   ["wyprzedzanie", "b-25"],
   ["zawracanie", "b-23"],
 ];
@@ -260,23 +258,23 @@ const RAW_SYNONYM_GROUPS: readonly (readonly string[])[] = [
 interface NormalizedSynonymGroup {
   phrases: string[];
   stemmedPhraseKeys: Set<string>;
-  phraseTokens: string[][];
+  phraseTokenSeqs: string[][];
   singleStems: Set<string>;
 }
 
 const SYNONYM_GROUPS: NormalizedSynonymGroup[] = RAW_SYNONYM_GROUPS.map((group) => {
   const phrases = group.map((item) => normalizePolish(item).trim());
-  const phraseTokens = phrases.map((p) => tokenize(p));
+  const phraseTokenSeqs = phrases.map((p) => extractRawTokens(p));
   const stemmedPhraseKeys = new Set<string>();
   const singleStems = new Set<string>();
-  for (const toks of phraseTokens) {
+  for (const toks of phraseTokenSeqs) {
     stemmedPhraseKeys.add(toks.map(stemPolishToken).join(" "));
     if (toks.length === 1) {
       singleStems.add(stemPolishToken(toks[0]));
       singleStems.add(toks[0]);
     }
   }
-  return { phrases, stemmedPhraseKeys, phraseTokens, singleStems };
+  return { phrases, stemmedPhraseKeys, phraseTokenSeqs, singleStems };
 });
 
 /**
@@ -331,6 +329,10 @@ function buildStemSet(tokens: string[]): Set<string> {
   return stems;
 }
 
+function toStemSequence(input: string): string[] {
+  return extractRawTokens(input).map(stemPolishToken);
+}
+
 export function buildSearchIndex(
   questions: Question[],
   searchMeta: Record<string, QuestionSearchMeta> = {}
@@ -355,15 +357,20 @@ export function buildSearchIndex(
     const tagPhrases = meta ? meta.tags.map((t) => normalizePolish(t)) : [];
     const tagTokens = meta ? meta.tags.flatMap((t) => tokenize(t)) : [];
     const tagStems = buildStemSet(tagTokens);
+    const tagStemSeqs = meta ? meta.tags.map(toStemSequence) : [];
 
     const textTokens = tokenize(question.text);
     const textStems = buildStemSet(textTokens);
+    const textStemSeq = toStemSequence(question.text);
 
-    const choiceTokens = Object.values(question.choices).flatMap((c) => tokenize(c));
+    const choiceValues = Object.values(question.choices);
+    const choiceTokens = choiceValues.flatMap((c) => tokenize(c));
     const choiceStems = buildStemSet(choiceTokens);
+    const choiceStemSeqs = choiceValues.map(toStemSequence);
 
     const summaryTokens = meta?.summary ? tokenize(meta.summary) : [];
     const summaryStems = buildStemSet(summaryTokens);
+    const summaryStemSeq = meta?.summary ? toStemSequence(meta.summary) : [];
 
     byId.set(question.id, {
       question,
@@ -373,12 +380,16 @@ export function buildSearchIndex(
       tagPhrases,
       tagTokens,
       tagStems,
+      tagStemSeqs,
       textTokens,
       textStems,
+      textStemSeq,
       choiceTokens,
       choiceStems,
+      choiceStemSeqs,
       summaryTokens,
       summaryStems,
+      summaryStemSeq,
     });
   }
 
@@ -389,8 +400,8 @@ export function buildSearchIndex(
   };
 }
 
-function hasPrefixMatch(tokens: string[], needle: string): boolean {
-  if (needle.length < 3) return false;
+function hasPrefixMatch(tokens: string[], needle: string, minLength: number): boolean {
+  if (needle.length < minLength) return false;
   for (const tok of tokens) {
     if (tok.startsWith(needle)) return true;
   }
@@ -407,10 +418,27 @@ function hasFuzzyMatch(tokens: string[], needle: string): boolean {
   return false;
 }
 
+function hasContiguousSubsequence(haystack: string[], needle: string[]): boolean {
+  if (needle.length === 0 || haystack.length < needle.length) return false;
+  const limit = haystack.length - needle.length;
+  for (let i = 0; i <= limit; i++) {
+    let matched = true;
+    for (let j = 0; j < needle.length; j++) {
+      if (haystack[i + j] !== needle[j]) {
+        matched = false;
+        break;
+      }
+    }
+    if (matched) return true;
+  }
+  return false;
+}
+
 function scoreDirectToken(
   doc: IndexedQuestion,
   rawToken: string,
-  stem: string
+  stem: string,
+  allowLooseMatch = true
 ): { score: number; viaMeta: boolean } {
   let score = 0;
   let viaMeta = false;
@@ -418,7 +446,12 @@ function scoreDirectToken(
   // 1. Question ID match
   if (doc.idNorm === rawToken) {
     score = Math.max(score, 100);
-  } else if (rawToken.length >= 2 && /^\d+$/.test(rawToken) && doc.idNorm.includes(rawToken)) {
+  } else if (
+    allowLooseMatch &&
+    rawToken.length >= 2 &&
+    /^\d+$/.test(rawToken) &&
+    doc.idNorm.includes(rawToken)
+  ) {
     score = Math.max(score, 30);
   }
 
@@ -433,8 +466,9 @@ function scoreDirectToken(
     score = Math.max(score, 32);
     viaMeta = true;
   } else if (
-    hasPrefixMatch(doc.tagTokens, rawToken) ||
-    (stem.length >= 4 && hasPrefixMatch(doc.tagTokens, stem))
+    allowLooseMatch &&
+    (hasPrefixMatch(doc.tagTokens, rawToken, 5) ||
+      hasPrefixMatch(doc.tagTokens, stem, 5))
   ) {
     score = Math.max(score, 22);
     viaMeta = true;
@@ -444,8 +478,9 @@ function scoreDirectToken(
   if (doc.textStems.has(rawToken) || doc.textStems.has(stem)) {
     score = Math.max(score, 26);
   } else if (
-    hasPrefixMatch(doc.textTokens, rawToken) ||
-    (stem.length >= 4 && hasPrefixMatch(doc.textTokens, stem))
+    allowLooseMatch &&
+    (hasPrefixMatch(doc.textTokens, rawToken, 5) ||
+      hasPrefixMatch(doc.textTokens, stem, 5))
   ) {
     score = Math.max(score, 16);
   }
@@ -455,8 +490,9 @@ function scoreDirectToken(
     score = Math.max(score, 20);
     viaMeta = true;
   } else if (
-    hasPrefixMatch(doc.summaryTokens, rawToken) ||
-    (stem.length >= 4 && hasPrefixMatch(doc.summaryTokens, stem))
+    allowLooseMatch &&
+    (hasPrefixMatch(doc.summaryTokens, rawToken, 5) ||
+      hasPrefixMatch(doc.summaryTokens, stem, 5))
   ) {
     score = Math.max(score, 13);
     viaMeta = true;
@@ -467,8 +503,8 @@ function scoreDirectToken(
     score = Math.max(score, 15);
   }
 
-  // 7. Single-typo fuzzy fallback for longer words (e.g. "policjnata", "tramwja")
-  if (score === 0 && rawToken.length >= 5) {
+  // 7. Single-typo fuzzy fallback for longer words (e.g. "policjnat", "tramwja")
+  if (allowLooseMatch && score === 0 && rawToken.length >= 5) {
     if (hasFuzzyMatch(doc.tagTokens, rawToken) || hasFuzzyMatch(doc.summaryTokens, rawToken)) {
       score = 10;
       viaMeta = true;
@@ -480,23 +516,45 @@ function scoreDirectToken(
   return { score, viaMeta };
 }
 
-function scorePhraseDirect(
+/**
+ * Matches a synonym term or multi-word phrase strictly:
+ * - Single-word synonyms match exact/stemmed tokens (no loose prefix/fuzzy drift).
+ * - Multi-word synonyms must appear as a contiguous stemmed phrase inside the same field.
+ */
+function scoreSynonymPhrase(
   doc: IndexedQuestion,
   phraseTokens: string[]
 ): { score: number; viaMeta: boolean } {
   if (phraseTokens.length === 0) return { score: 0, viaMeta: false };
-  let total = 0;
-  let viaMeta = false;
 
-  for (const tok of phraseTokens) {
+  if (phraseTokens.length === 1) {
+    const tok = phraseTokens[0];
     const stem = stemPolishToken(tok);
-    const res = scoreDirectToken(doc, tok, stem);
-    if (res.score === 0) return { score: 0, viaMeta: false };
-    total += res.score;
-    if (res.viaMeta) viaMeta = true;
+    let best = scoreDirectToken(doc, tok, stem, false);
+    if (SIGN_CODE_RE.test(tok)) {
+      const compact = tok.replace(/-/g, "");
+      const compactRes = scoreDirectToken(doc, compact, compact, false);
+      if (compactRes.score > best.score) best = compactRes;
+    }
+    return best;
   }
 
-  return { score: total / phraseTokens.length, viaMeta };
+  const needleStems = phraseTokens.map(stemPolishToken);
+
+  if (doc.tagStemSeqs.some((seq) => hasContiguousSubsequence(seq, needleStems))) {
+    return { score: 34, viaMeta: true };
+  }
+  if (hasContiguousSubsequence(doc.textStemSeq, needleStems)) {
+    return { score: 26, viaMeta: false };
+  }
+  if (hasContiguousSubsequence(doc.summaryStemSeq, needleStems)) {
+    return { score: 20, viaMeta: true };
+  }
+  if (doc.choiceStemSeqs.some((seq) => hasContiguousSubsequence(seq, needleStems))) {
+    return { score: 15, viaMeta: false };
+  }
+
+  return { score: 0, viaMeta: false };
 }
 
 function findSynonymGroupsForToken(token: string, stem: string): NormalizedSynonymGroup[] {
@@ -576,17 +634,17 @@ export function searchQuestions(
     let totalScore = phraseBonus;
 
     for (const spec of tokenSpecs) {
-      let best = scoreDirectToken(doc, spec.tok, spec.stem);
+      let best = scoreDirectToken(doc, spec.tok, spec.stem, true);
 
       if (spec.compactSign) {
-        const compactRes = scoreDirectToken(doc, spec.compactSign, spec.compactSign);
+        const compactRes = scoreDirectToken(doc, spec.compactSign, spec.compactSign, false);
         if (compactRes.score > best.score) best = compactRes;
       }
 
       // Check synonym expansions (weighted lower so direct matches always rank first)
       for (const group of spec.synonymGroups) {
-        for (const altTokens of group.phraseTokens) {
-          const altRes = scorePhraseDirect(doc, altTokens);
+        for (const altTokens of group.phraseTokenSeqs) {
+          const altRes = scoreSynonymPhrase(doc, altTokens);
           const weighted = altRes.score * 0.55;
           if (weighted > best.score) {
             best = { score: weighted, viaMeta: altRes.viaMeta };
@@ -603,13 +661,13 @@ export function searchQuestions(
       if (best.viaMeta) matchedViaMeta = true;
     }
 
-    // 3. Fallback for multi-word synonym phrase queries (e.g. "ruch okrezny" -> "rondo", "kierowanie ruchem" -> "policjant")
+    // 3. Fallback for multi-word synonym phrase queries (e.g. "ruch okrezny" -> "rondo")
     if (!allTokensMatched && phraseSynonymGroups.length > 0) {
       let bestPhraseSyn = 0;
       let synViaMeta = false;
       for (const group of phraseSynonymGroups) {
-        for (const altTokens of group.phraseTokens) {
-          const altRes = scorePhraseDirect(doc, altTokens);
+        for (const altTokens of group.phraseTokenSeqs) {
+          const altRes = scoreSynonymPhrase(doc, altTokens);
           const weighted = altRes.score * 0.6;
           if (weighted > bestPhraseSyn) {
             bestPhraseSyn = weighted;
@@ -635,6 +693,7 @@ export function searchQuestions(
 
 const CURATED_TOPICS: readonly { label: string; query: string }[] = [
   { label: "Policjant", query: "policjant" },
+  { label: "Kierowanie ruchem", query: "kierowanie ruchem" },
   { label: "Tramwaj", query: "tramwaj" },
   { label: "Piesi / pasy", query: "przejście dla pieszych" },
   { label: "Sygnalizacja", query: "sygnalizacja świetlna" },
