@@ -115,6 +115,15 @@ function VideoPlayerBox({
     }
   };
 
+  const handleReplay = () => {
+    try {
+      setHasEnded(false);
+      player.replay();
+    } catch {
+      onRetry();
+    }
+  };
+
   if (status === "error") {
     return (
       <View style={styles.errorBox}>
@@ -172,6 +181,20 @@ function VideoPlayerBox({
             <Text style={styles.loadingText}>Ładowanie filmu...</Text>
           </View>
         )}
+      </View>
+
+      <View style={styles.videoFooter}>
+        <View style={styles.mediaTypeTag}>
+          <Ionicons name="videocam-outline" size={12} color={COLORS.amberLight} />
+          <Text style={styles.mediaTypeText}>Materiał wideo</Text>
+        </View>
+        <Pressable
+          onPress={handleReplay}
+          style={({ pressed }) => [styles.replayBtn, pressed && styles.pressed]}
+        >
+          <Ionicons name="play-back-outline" size={13} color={COLORS.textSecondary} />
+          <Text style={styles.replayText}>Od początku</Text>
+        </Pressable>
       </View>
     </View>
   );
@@ -488,6 +511,40 @@ const styles = StyleSheet.create({
   },
   centerPlayIcon: {
     marginLeft: 3,
+  },
+  videoFooter: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    backgroundColor: COLORS.surface,
+    borderTopWidth: 1,
+    borderTopColor: COLORS.border,
+  },
+  mediaTypeTag: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+  },
+  mediaTypeText: {
+    color: COLORS.textMuted,
+    fontSize: 11,
+    fontWeight: "600",
+  },
+  replayBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 8,
+    backgroundColor: COLORS.elevated,
+  },
+  replayText: {
+    color: COLORS.textSecondary,
+    fontSize: 11,
+    fontWeight: "600",
   },
   imageBox: {
     width: "100%",
