@@ -42,7 +42,8 @@
       "expo-video",
       "expo-image",
       "expo-sharing",
-      "./plugins/withAndroidReleaseSigning"
+      "./plugins/withAndroidReleaseSigning",
+      "./plugins/withAndroidReleaseOptimization"
     ]
   }
 }
