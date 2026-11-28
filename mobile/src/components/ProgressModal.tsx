@@ -353,7 +353,7 @@ export function ProgressModal({
             </View>
 
             <Text style={styles.packageFootnote}>
-              {APP_DISPLAY_NAME} · {APP_PACKAGE_ID} · Katalog {catalogVersion}
+              {APP_DISPLAY_NAME} · By Softica · Katalog {catalogVersion} ({APP_PACKAGE_ID})
             </Text>
           </View>
 
