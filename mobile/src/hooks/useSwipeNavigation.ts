@@ -118,12 +118,12 @@ export function useSwipeNavigation({
             isAnimatingRef.current = true;
             Haptics.selectionAsync().catch(() => {});
 
-            const exitTo = shouldGoNext ? -110 : 110;
-            const enterFrom = shouldGoNext ? 48 : -48;
+            const exitTo = shouldGoNext ? -90 : 90;
+            const enterFrom = shouldGoNext ? 32 : -32;
 
             Animated.timing(swipeX, {
               toValue: exitTo,
-              duration: 100,
+              duration: 75,
               useNativeDriver: true,
             }).start(() => {
               if (shouldGoNext) goNextFn();
@@ -132,7 +132,7 @@ export function useSwipeNavigation({
               swipeX.setValue(enterFrom);
               Animated.spring(swipeX, {
                 toValue: 0,
-                speed: 26,
+                speed: 30,
                 bounciness: 0,
                 useNativeDriver: true,
               }).start(() => {
