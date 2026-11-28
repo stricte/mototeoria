@@ -12,7 +12,8 @@
     "cf:build": "cf build",
     "cf:deploy": "cf deploy",
     "media:upload": "node scripts/upload-r2.mjs",
-    "meta:extract": "node scripts/extract-search-meta.mjs"
+    "meta:extract": "node scripts/extract-search-meta.mjs",
+    "meta:refine": "node scripts/refine-search-meta.mjs"
   },
   "dependencies": {
     "idb": "^8.0.3",
