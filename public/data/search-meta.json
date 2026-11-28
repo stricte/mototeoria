@@ -482,8 +482,7 @@
         "skrzyżowanie",
         "sygnalizacja świetlna",
         "ciężarówka",
-        "pas ruchu",
-        "tramwaj"
+        "pas ruchu"
       ],
       "signs": [
         "S-1",
@@ -2807,7 +2806,6 @@
         "pas ruchu",
         "zmiana pasa ruchu",
         "torowisko",
-        "tramwaj",
         "miasto",
         "ruch drogowy"
       ],
@@ -3103,7 +3101,6 @@
         "pas ruchu",
         "skręt w lewo",
         "torowisko",
-        "tramwaj",
         "znaki poziome"
       ],
       "signs": [
@@ -4486,7 +4483,6 @@
         "skrzyżowanie",
         "zawracanie",
         "pas ruchu",
-        "tramwaj",
         "przystanek",
         "znak poziomy"
       ],
@@ -4774,7 +4770,6 @@
         "wyprzedzanie",
         "torowisko",
         "obszar zabudowany",
-        "tramwaj",
         "pas ruchu"
       ],
       "signs": [],
@@ -5007,7 +5002,6 @@
       "tags": [
         "skrzyżowanie",
         "przejście dla pieszych",
-        "tramwaj",
         "pieszy",
         "rowerzysta",
         "ustąpienie pierwszeństwa",
@@ -5920,8 +5914,7 @@
         "skrzyżowanie",
         "przejście dla pieszych",
         "strzałka warunkowa",
-        "pieszy",
-        "tramwaj"
+        "pieszy"
       ],
       "signs": [
         "D-6"
@@ -6181,7 +6174,6 @@
       "tags": [
         "przejazd tramwajowy",
         "torowisko",
-        "tramwaj",
         "zatrzymanie",
         "przejście dla pieszych",
         "ruch drogowy"
@@ -6248,7 +6240,6 @@
     },
     "3542": {
       "tags": [
-        "tramwaj",
         "pieszy",
         "przystanek",
         "ostrożność",
@@ -8051,7 +8042,6 @@
         "prędkość",
         "znaki ograniczenia prędkości",
         "skrzyżowanie",
-        "tramwaj",
         "przejście dla pieszych",
         "pieszy"
       ],
@@ -9891,7 +9881,6 @@
     "6244": {
       "tags": [
         "skrzyżowanie",
-        "tramwaj",
         "sygnalizacja świetlna",
         "przejście dla pieszych",
         "pierwszeństwo",
@@ -11022,7 +11011,6 @@
         "znaki poziome",
         "przejście dla pieszych",
         "sygnalizacja świetlna",
-        "tramwaj",
         "pieszy",
         "technika jazdy motocyklem",
         "bezpieczeństwo"
@@ -12721,8 +12709,7 @@
         "zmiana pasa ruchu",
         "linia ciągła",
         "znaki poziome",
-        "sygnalizacja świetlna",
-        "tramwaj"
+        "sygnalizacja świetlna"
       ],
       "signs": [
         "P-4",
@@ -13355,7 +13342,6 @@
         "sygnalizacja świetlna",
         "skrzyżowanie",
         "skręt w lewo",
-        "tramwaj",
         "pierwszeństwo"
       ],
       "signs": [],
@@ -13380,7 +13366,6 @@
         "zawracanie",
         "sygnalizacja świetlna",
         "strzałka warunkowa",
-        "tramwaj",
         "ruch drogowy"
       ],
       "signs": [
@@ -16261,7 +16246,6 @@
         "przejście dla pieszych",
         "sygnalizacja świetlna",
         "prędkość",
-        "tramwaj",
         "torowisko"
       ],
       "signs": [
@@ -16671,7 +16655,6 @@
       "tags": [
         "przystanek",
         "autobus",
-        "tramwaj",
         "torowisko",
         "chodnik",
         "zatrzymanie",
@@ -17393,7 +17376,6 @@
         "sygnalizacja świetlna",
         "ciężarówka",
         "pojazd członowy",
-        "tramwaj",
         "torowisko"
       ],
       "signs": [
@@ -17980,7 +17962,6 @@
     "13635": {
       "tags": [
         "przejazd kolejowy",
-        "przejazd tramwajowy",
         "pierwszeństwo",
         "zatrzymanie",
         "sygnalizacja świetlna"
@@ -18328,7 +18309,6 @@
       "tags": [
         "skrzyżowanie",
         "sygnalizacja świetlna",
-        "tramwaj",
         "wyprzedzanie",
         "pas ruchu",
         "ruch drogowy"
@@ -18667,7 +18647,6 @@
       "tags": [
         "pieszy",
         "przejście dla pieszych",
-        "tramwaj",
         "autobus",
         "wysepka",
         "pierwszeństwo"

@@ -185,7 +185,8 @@ describe("Polish keyword search engine", () => {
 
     expect(stemPolishToken("tramwaj")).toBe("tramwaj");
     expect(stemPolishToken("tramwajem")).toBe("tramwaj");
-    expect(stemPolishToken("tramwajowy")).toBe("tramwaj");
+    expect(stemPolishToken("tramwajowy")).toBe("tramwajow");
+    expect(stemPolishToken("tramwajowym")).toBe("tramwajow");
 
     expect(stemPolishToken("pieszy")).toBe("piesz");
     expect(stemPolishToken("pieszych")).toBe("piesz");
@@ -222,10 +223,30 @@ describe("Polish keyword search engine", () => {
     expect(trafficControl.map((m) => m.question.id)).not.toContain("3232");
   });
 
-  it("matches visual-only tram questions without pulling in railway crossings via 'torowisko'", () => {
+  it("matches visual-only tram questions without pulling in railway crossings or background 'torowisko tramwajowe'", () => {
     const results = searchQuestions(SAMPLE_QUESTIONS, "tramwajem", index);
     expect(results.map((m) => m.question.id)).toEqual(["99"]);
     expect(results.map((m) => m.question.id)).not.toContain("1482");
+
+    // Regression: a lane-change question whose summary only mentions background "torowiska tramwajowego" must NOT match "tramwaj"
+    const bgTrackQuestion: Question = {
+      id: "1634",
+      text: "Czy w tej sytuacji postąpiłeś właściwie, zmieniając pas ruchu?",
+      section: "podstawowy",
+      points: 2,
+      choices: { T: "Tak", N: "Nie" },
+      answer: "T",
+      sourceMedia: null,
+      media: null,
+    };
+    const bgIndex = buildSearchIndex([bgTrackQuestion], {
+      "1634": {
+        tags: ["pas ruchu", "zmiana pasa ruchu", "torowisko"],
+        signs: [],
+        summary: "Kierowca zmienia pas ruchu na jezdni biegnącej równolegle do torowiska tramwajowego.",
+      },
+    });
+    expect(searchQuestions([bgTrackQuestion], "tramwaj", bgIndex)).toEqual([]);
   });
 
   it("matches road sign codes with or without hyphen and avoids short prefix false positives like stop -> stopień", () => {

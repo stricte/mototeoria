@@ -123,6 +123,13 @@ const POLISH_IRREGULAR_STEMS: Record<string, string> = {
   kierowania: "kierowan",
   kierowaniu: "kierowan",
   kierowaniem: "kierowan",
+  tramwajowy: "tramwajow",
+  tramwajowa: "tramwajow",
+  tramwajowe: "tramwajow",
+  tramwajowego: "tramwajow",
+  tramwajowym: "tramwajow",
+  tramwajowej: "tramwajow",
+  tramwajowych: "tramwajow",
 };
 
 // Ordered longest-first for greedy suffix stripping
@@ -485,16 +492,9 @@ function scoreDirectToken(
     score = Math.max(score, 16);
   }
 
-  // 5. Media visual summary match
+  // 5. Media visual summary match (exact/stemmed only — avoid prefix drift onto adjectives like "tramwajowym")
   if (doc.summaryStems.has(rawToken) || doc.summaryStems.has(stem)) {
     score = Math.max(score, 20);
-    viaMeta = true;
-  } else if (
-    allowLooseMatch &&
-    (hasPrefixMatch(doc.summaryTokens, rawToken, 5) ||
-      hasPrefixMatch(doc.summaryTokens, stem, 5))
-  ) {
-    score = Math.max(score, 13);
     viaMeta = true;
   }
 
