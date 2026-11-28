@@ -1,6 +1,6 @@
 import * as Haptics from "expo-haptics";
 import { useMemo, useRef } from "react";
-import { Animated, PanResponder, useWindowDimensions } from "react-native";
+import { Animated, Easing, PanResponder, useWindowDimensions } from "react-native";
 
 const EDGE_GUARD_PX = 28;
 const ACTIVATE_DX = 10;
@@ -18,16 +18,14 @@ interface UseSwipeNavigationOptions {
 }
 
 /**
- * Native-driver horizontal swipe navigation for question cards:
+ * Full-card horizontal swipe navigation (MediaViewer + QuestionCard together):
  * - Swipe left (←)  -> Next question
  * - Swipe right (→) -> Previous question
  *
- * Preserves vertical ScrollView scrolling, tap targets, and Android's edge Back gesture.
- *
- * Note: In React Native's PanResponder, `gestureState.x0` is 0 until after `onResponderGrant`.
- * We therefore record the initial touch position via `onStartShouldSetPanResponderCapture`
- * (returning `false` so taps and scrolls are never blocked) and compute displacement from
- * `event.nativeEvent.pageX/pageY`.
+ * Uses pure native-driver `translateX` WITHOUT parent `opacity` animation, because
+ * animating `opacity < 1` over an Android hardware TextureView (VideoView) triggers
+ * offscreen `saveLayer` flicker. The card slides fully off-screen before swapping the
+ * question so ExoPlayer never visibly blanks out mid-screen.
  */
 export function useSwipeNavigation({
   enabled,
@@ -87,13 +85,14 @@ export function useSwipeNavigation({
         },
         onPanResponderTerminationRequest: () => false,
         onPanResponderMove: (event, gesture) => {
-          const { hasPrev: canPrev, hasNext: canNext } = stateRef.current;
+          const { hasPrev: canPrev, hasNext: canNext, screenWidth: width } = stateRef.current;
           const start = startPointRef.current;
           const dx = start ? event.nativeEvent.pageX - start.x : gesture.dx;
           const canMove = dx < 0 ? canNext : canPrev;
+          const maxDrag = Math.max(220, width * 0.85);
           const offset = canMove
-            ? Math.max(-160, Math.min(160, dx * 0.85))
-            : Math.max(-36, Math.min(36, dx * 0.22));
+            ? Math.max(-maxDrag, Math.min(maxDrag, dx * 0.92))
+            : Math.max(-38, Math.min(38, dx * 0.22));
           swipeX.setValue(offset);
         },
         onPanResponderRelease: (event, gesture) => {
@@ -102,6 +101,7 @@ export function useSwipeNavigation({
             hasNext: canNext,
             onPrev: goPrevFn,
             onNext: goNextFn,
+            screenWidth: width,
           } = stateRef.current;
           const start = startPointRef.current;
           const dx = start ? event.nativeEvent.pageX - start.x : gesture.dx;
@@ -118,25 +118,30 @@ export function useSwipeNavigation({
             isAnimatingRef.current = true;
             Haptics.selectionAsync().catch(() => {});
 
-            const exitTo = shouldGoNext ? -90 : 90;
-            const enterFrom = shouldGoNext ? 32 : -32;
+            const travel = Math.max(320, width);
+            const exitTo = shouldGoNext ? -travel : travel;
+            const enterFrom = shouldGoNext ? travel : -travel;
 
             Animated.timing(swipeX, {
               toValue: exitTo,
-              duration: 75,
+              duration: 145,
+              easing: Easing.out(Easing.cubic),
               useNativeDriver: true,
             }).start(() => {
               if (shouldGoNext) goNextFn();
               else goPrevFn();
 
               swipeX.setValue(enterFrom);
-              Animated.spring(swipeX, {
-                toValue: 0,
-                speed: 30,
-                bounciness: 0,
-                useNativeDriver: true,
-              }).start(() => {
-                isAnimatingRef.current = false;
+              // Let React commit the new question/media off-screen before sliding it in
+              requestAnimationFrame(() => {
+                Animated.timing(swipeX, {
+                  toValue: 0,
+                  duration: 200,
+                  easing: Easing.out(Easing.cubic),
+                  useNativeDriver: true,
+                }).start(() => {
+                  isAnimatingRef.current = false;
+                });
               });
             });
             return;
@@ -162,21 +167,10 @@ export function useSwipeNavigation({
     [swipeX]
   );
 
-  const swipeOpacity = useMemo(
-    () =>
-      swipeX.interpolate({
-        inputRange: [-140, 0, 140],
-        outputRange: [0.55, 1, 0.55],
-        extrapolate: "clamp",
-      }),
-    [swipeX]
-  );
-
   return {
     panHandlers: panResponder.panHandlers,
     animatedStyle: {
       transform: [{ translateX: swipeX }],
-      opacity: swipeOpacity,
     },
   };
 }

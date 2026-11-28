@@ -581,20 +581,20 @@ const styles = StyleSheet.create({
   mediaFrame: {
     borderRadius: 16,
     overflow: "hidden",
-    backgroundColor: "#000000",
+    backgroundColor: "#090e1a",
     borderWidth: 1,
     borderColor: COLORS.border,
   },
   videoWrap: {
     width: "100%",
     aspectRatio: 16 / 9,
-    backgroundColor: "#000000",
+    backgroundColor: "#090e1a",
     position: "relative",
   },
   video: {
     width: "100%",
     height: "100%",
-    backgroundColor: "#000000",
+    backgroundColor: "#090e1a",
   },
   videoTapOverlay: {
     position: "absolute",
