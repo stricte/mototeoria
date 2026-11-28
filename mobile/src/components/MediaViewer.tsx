@@ -5,6 +5,7 @@ import { memo, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Animated,
+  AppState,
   Modal,
   PanResponder,
   Pressable,
@@ -35,6 +36,10 @@ function VideoPlayerBox({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [hasEnded, setHasEnded] = useState(false);
+  const [surfaceKey, setSurfaceKey] = useState(0);
+
+  const hasEndedRef = useRef(false);
+  const appStateRef = useRef<string>(AppState.currentState ?? "active");
 
   // Create player once and swap sources via replaceAsync to avoid UI-thread ExoPlayer teardown/recreation lag
   const player = useVideoPlayer(null, (p) => {
@@ -55,12 +60,14 @@ function VideoPlayerBox({
     const playingSub = player.addListener("playingChange", (payload) => {
       setIsPlaying(payload.isPlaying);
       if (payload.isPlaying) {
+        hasEndedRef.current = false;
         setHasEnded(false);
       }
     });
 
     const endSub = player.addListener("playToEnd", () => {
       setIsPlaying(false);
+      hasEndedRef.current = true;
       setHasEnded(true);
     });
 
@@ -76,6 +83,7 @@ function VideoPlayerBox({
     setStatus("loading");
     setErrorMsg(null);
     setIsPlaying(false);
+    hasEndedRef.current = false;
     setHasEnded(false);
 
     try {
@@ -99,12 +107,49 @@ function VideoPlayerBox({
     };
   }, [player, uri, retryCount]);
 
+  // Recover from Android GPU surface/MediaCodec loss when returning from background:
+  // remount VideoView so ExoPlayer binds to a fresh TextureView surface and force a frame redraw.
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const sub = AppState.addEventListener("change", (nextState) => {
+      const prevState = appStateRef.current;
+      appStateRef.current = nextState;
+
+      if (prevState !== "active" && nextState === "active") {
+        setSurfaceKey((k) => k + 1);
+        if (timer) clearTimeout(timer);
+        timer = setTimeout(() => {
+          try {
+            if (player.status === "error" || player.status === "idle") {
+              setStatus("loading");
+              player.replaceAsync({ uri, useCaching: true }).catch(() => {});
+            } else if (hasEndedRef.current) {
+              hasEndedRef.current = false;
+              setHasEnded(false);
+              player.currentTime = 0;
+            } else {
+              player.seekBy(0);
+            }
+          } catch {
+            // Ignore transient native errors while surface settles
+          }
+        }, 120);
+      }
+    });
+
+    return () => {
+      sub.remove();
+      if (timer) clearTimeout(timer);
+    };
+  }, [player, uri]);
+
   const handleTogglePlay = () => {
     if (status === "loading" || status === "error") return;
     try {
       if (isPlaying) {
         player.pause();
       } else if (hasEnded) {
+        hasEndedRef.current = false;
         setHasEnded(false);
         player.replay();
       } else {
@@ -117,6 +162,7 @@ function VideoPlayerBox({
 
   const handleReplay = () => {
     try {
+      hasEndedRef.current = false;
       setHasEnded(false);
       player.replay();
     } catch {
@@ -148,6 +194,7 @@ function VideoPlayerBox({
       <View style={styles.videoWrap}>
         {/* Hide all native controls — tap anywhere on the video to play/pause/replay */}
         <VideoView
+          key={surfaceKey}
           player={player}
           style={styles.video}
           nativeControls={false}
