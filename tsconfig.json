@@ -17,5 +17,5 @@
     "noFallthroughCasesInSwitch": true,
     "types": ["vitest/globals", "@cloudflare/workers-types"]
   },
-  "include": ["src", "worker", "cloudflare.config.ts", "vite.config.ts"]
+  "include": ["src", "shared", "worker", "cloudflare.config.ts", "vite.config.ts"]
 }
