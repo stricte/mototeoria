@@ -7,6 +7,7 @@ dist/
 local-media/
 *.zip
 .r2-uploaded.json
+.search-meta-refined.json
 
 # Env & editor
 .env

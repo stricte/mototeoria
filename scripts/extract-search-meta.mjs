@@ -36,18 +36,18 @@ const RESPONSE_SCHEMA = {
             type: "ARRAY",
             items: { type: "STRING" },
             description:
-              "4 do 12 słów kluczowych po polsku w formie podstawowej (mianownik l.poj. lub bezokolicznik), małymi literami.",
+              "3 do 8 precyzyjnych słów kluczowych po polsku w formie podstawowej (mianownik l.poj. lub bezokolicznik), małymi literami — WYŁĄCZNIE istotnych dla sedna pytania (bez przypadkowego tła).",
           },
           signs: {
             type: "ARRAY",
             items: { type: "STRING" },
             description:
-              "Widoczne lub wymienione w pytaniu znaki, sygnalizatory lub znaki poziome (np. B-20, STOP, A-7, D-6, S-2, P-4). Pusta tablica jeśli brak.",
+              "Wyłącznie znaki, sygnalizatory lub znaki poziome istotne dla odpowiedzi na pytanie (np. B-20, STOP, A-7, D-6, S-2, P-13). Pusta tablica jeśli brak.",
           },
           summary: {
             type: "STRING",
             description:
-              "1–2 zwięzłe zdania po polsku opisujące, co widać na zdjęciu/filmie (uczestnicy ruchu, gesty policjanta, kolory świateł, znaki, manewry) lub sedno pytania bez mediów.",
+              "1–2 zwięzłe zdania po polsku opisujące WYŁĄCZNIE sytuację istotną dla pytania (bez wymieniania nieistotnych obiektów w tle, np. odległego tramwaju czy przypadkowych aut).",
           },
         },
         required: ["id", "tags", "signs", "summary"],
@@ -468,18 +468,27 @@ function buildBatchParts(batchWithMedia) {
   const parts = [
     {
       text: `Jesteś ekspertem od polskich przepisów ruchu drogowego i egzaminu na prawo jazdy kat. A.
-Twoim zadaniem jest przygotowanie metadanych do wyszukiwarki pytań egzaminacyjnych.
-Użytkownik będzie szukał pytań po słowach kluczowych (np. "policjant", "tramwaj", "rondo", "znak stop", "przejazd kolejowy", "karetka"), przy czym szukany obiekt często NIE pojawia się w treści pytania — jest widoczny wyłącznie na zdjęciu lub filmie.
+Twoim zadaniem jest przygotowanie PRECYZYJNYCH metadanych do wyszukiwarki pytań egzaminacyjnych.
+Użytkownik będzie filtrował pytania po tematach (np. "policjant", "tramwaj", "rondo", "znak stop", "przejazd kolejowy", "karetka") — chce dostać TYLKO pytania, które FAKTYCZNIE dotyczą danego tematu, a NIE pytania, na których dany obiekt stoi przypadkowo w dalekim tle.
 
-ZASADY:
-1. Analizuj uważnie ZARÓWNO treść pytania i odpowiedzi, JAK I załączone zdjęcie lub film (jeśli film jest dostarczony jako siatka 2x2, czytaj 4 klatki chronologicznie: góra-lewo → góra-prawo → dół-lewo → dół-prawo).
-2. Pole "tags": podaj 4–12 trafnych tagów po polsku, MAŁYMI LITERAMI, w FORMIE PODSTAWOWEJ (mianownik liczby pojedynczej lub bezokolicznik, np. "policjant", "skrzyżowanie", "wyprzedzanie").
-   Preferuj poniższe nazwy kanoniczne, gdy pasują do sceny lub pytania, i dodawaj inne istotne pojęcia:
+ZŁOTA ZASADA ISTOTNOŚCI (najpierw przeczytaj treść pytania!):
+- Jeśli pytanie jest KONKRETNE (np. „Czy widoczna na jezdni linia złożona z trójkątów wyznacza miejsce warunkowego zatrzymania?”, „Czy w tej sytuacji masz prawo wyprzedzać samochód ciężarowy?”, „Czy ten znak ostrzega o zwężeniu?”) → taguj, wypisuj znaki i opisuj WYŁĄCZNIE elementy, o które pyta treść pytania lub które decydują o odpowiedzi. IGNORUJ przypadkowe tło (np. tramwaj przejeżdżający w oddali, puste tory z boku jezdni, rowerzystę w tle, pasy na sąsiednim wlocie, ciężarówkę jadącą przed nami przy pytaniu o znak).
+- Jeśli pytanie jest OGÓLNE / SYTUACYJNE (np. „Czy w tej sytuacji masz obowiązek zatrzymać pojazd?”, „Czy masz prawo kontynuować jazdę?”, „Czy masz pierwszeństwo?”) → kluczowy obiekt na zdjęciu/filmie, który rozstrzyga o odpowiedzi (np. policjant, tramwaj na przystanku bez wysepki, pieszy na pasach, osoba z tarczą STOP, znak B-20, czerwone światło) JEST sednem pytania i MUSI trafić do "tags", "signs" i "summary".
+
+ZASADY SZCZEGÓŁOWE:
+1. Analizuj treść pytania i odpowiedzi razem ze zdjęciem lub filmem (dla filmu w siatce 2x2 czytaj 4 klatki chronologicznie: góra-lewo → góra-prawo → dół-lewo → dół-prawo).
+2. Pole "tags": podaj 3–8 PRECYZYJNYCH tagów po polsku, MAŁYMI LITERAMI, w FORMIE PODSTAWOWEJ (mianownik l.poj. lub bezokolicznik). Lepiej podać 4 trafne tagi niż 10 z szumem z tła!
+   Preferuj poniższe nazwy kanoniczne, gdy są ISTOTNE dla pytania:
 - ${CANONICAL_TAGS_GUIDE}
-   WAŻNE: Oznaczaj elementy ISTOTNE dla sytuacji z pytania, a nie przypadkowe tło. Jeśli na zdjęciu lub filmie widać policjanta, ZAWSZE dodaj tag "policjant" (a jeśli kieruje ruchem — także "kierowanie ruchem"). Jeśli ruchem kieruje inna osoba (np. pracownik robót drogowych lub osoba z tarczą STOP przy przejściu dla dzieci), dodaj "kierowanie ruchem" i "sygnały ręczne", ale NIE dodawaj tagu "policjant". Tag "tramwaj" dodawaj wyłącznie wtedy, gdy w sytuacji uczestniczy tramwaj, przystanek tramwajowy lub przejazd tramwajowy — NIE dodawaj go, gdy w tle są tylko puste tory tramwajowe wzdłuż jezdni. Analogicznie zawsze oznaczaj istotne przejście dla pieszych, przejazd kolejowy, rowerzystę, pojazd uprzywilejowany, rondo, tunel itp.
-3. Pole "signs": wymień tylko znaki drogowe, sygnalizatory lub znaki poziome, które naprawdę widać na obrazie lub są wprost w pytaniu (np. "B-20", "STOP", "A-7", "ustąp pierwszeństwa", "D-6", "S-2", "P-4"). Nie zgaduj kodów znaków, jeśli nie masz pewności — podaj wtedy opis słowny lub zostaw pustą tablicę.
-4. Pole "summary": 1–2 krótkie, konkretne zdania po polsku opisujące sytuację z obrazu/filmu (np. pozycja i gesty policjanta, kolor światła, zachowanie pieszych/pojazdów, otoczenie) lub główny temat pytania bez mediów.
-5. Zwróć obiekt JSON z tablicą "items" zawierającą dokładnie po jednym wpisie dla każdego poniższego pytania (zachowaj dokładne "id").`,
+   SUROWE REGUŁY ANTY-SZUMOWE:
+   - "policjant": TYLKO gdy w sytuacji uczestniczy policjant (dla pracownika robót drogowych lub osoby z tarczą STOP przy szkole użyj "kierowanie ruchem" i "sygnały ręczne", NIE dodawaj "policjant").
+   - "tramwaj": TYLKO gdy tramwaj, przystanek tramwajowy lub przejazd tramwajowy ma znaczenie dla pytania — NIGDY dla pustych torów w tle ani tramwaju jadącego gdzieś w oddali przy pytaniu o linię poziomą czy ciężarówkę.
+   - "autostrada": TYLKO gdy pytanie dotyczy autostrady, drogi ekspresowej, pasa awaryjnego lub bramek (NIE dla każdej zwykłej drogi dwupasmowej).
+   - "przejście dla pieszych": TYLKO gdy pytanie dotyczy pieszych lub zachowania przed przejściem (NIE tylko dlatego, że na skrzyżowaniu z policjantem namalowano pasy).
+   - "rowerzysta" / "autobus" / "ciężarówka" / "karetka": TYLKO gdy dany pojazd odgrywa rolę w sytuacji z pytania (NIE gdy jedzie przypadkowo w tle).
+3. Pole "signs": wymień wyłącznie znaki, sygnalizatory lub znaki poziome istotne dla odpowiedzi (np. "B-20", "STOP", "A-7", "D-6", "S-2", "P-13"). Nie zgaduj kodów znaków i nie wypisuj nieistotnych znaków z dalekiego tła.
+4. Pole "summary": 1–2 krótkie zdania po polsku opisujące wyłącznie sedno sytuacji (NIE wspominaj o przypadkowym tramwaju, torach ani autach w tle, jeśli nie mają znaczenia dla odpowiedzi!).
+5. Zwróć obiekt JSON z tablicą "items" zawierającą dokładnie po jednym wpisie dla każdego pytania (zachowaj dokładne "id").`,
     },
   ];
 
