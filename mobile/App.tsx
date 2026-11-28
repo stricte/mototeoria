@@ -57,6 +57,7 @@ import { JumpSheet } from "./src/components/JumpSheet";
 import { MediaViewer } from "./src/components/MediaViewer";
 import { ProgressModal } from "./src/components/ProgressModal";
 import { QuestionCard } from "./src/components/QuestionCard";
+import { useSwipeNavigation } from "./src/hooks/useSwipeNavigation";
 import { loadBundledCatalog, loadBundledSearchMeta } from "./src/lib/catalog";
 import { buildQuestionShareUrl, resolveMobileMediaUrl } from "./src/lib/config";
 import { mobileDb } from "./src/lib/sqlite-db";
@@ -475,6 +476,15 @@ function MotoTeoriaApp() {
     }
   }, [activeSessionIndex, filteredQuestions, navigateToQuestion]);
 
+  const { panHandlers: swipePanHandlers, animatedStyle: swipeAnimatedStyle } =
+    useSwipeNavigation({
+      enabled: Boolean(activeQuestion) && !isJumpOpen && !isStatsOpen,
+      hasPrev: activeSessionIndex > 0,
+      hasNext: activeSessionIndex >= 0 && activeSessionIndex < filteredQuestions.length - 1,
+      onPrev: handlePrev,
+      onNext: handleNext,
+    });
+
   const handleJumpToFilteredIndex = useCallback(
     (index: number) => {
       const target = filteredQuestions[index];
@@ -808,72 +818,74 @@ function MotoTeoriaApp() {
         suggestedTopics={suggestedTopics}
       />
 
-      <ScrollView
-        ref={scrollRef}
-        style={styles.scroll}
-        contentContainerStyle={styles.scrollContent}
-        keyboardShouldPersistTaps="handled"
-      >
-        {activeQuestion ? (
-          <>
-            <MediaViewer
-              mediaPath={activeQuestion.media}
-              questionId={activeQuestion.id}
-            />
-            <QuestionCard
-              question={activeQuestion}
-              progress={activeProgress}
-              searchMeta={activeSearchMeta}
-              onSelectAnswer={handleSelectAnswer}
-              onRetryAnswer={handleRetryAnswer}
-              onToggleReview={handleToggleReview}
-              onToggleExplanation={handleToggleExplanation}
-              onShare={handleShare}
-              onSelectTag={handleSearchQueryChange}
-            />
-          </>
-        ) : (
-          <View style={styles.emptyState}>
-            <Ionicons
-              name={trimmedSearch ? "search-outline" : "compass-outline"}
-              size={34}
-              color={COLORS.textDim}
-            />
-            <Text style={styles.emptyTitle}>
-              {trimmedSearch
-                ? `Brak wyników dla „${trimmedSearch}”`
-                : `Brak pytań w zakładce „${FILTER_LABELS[session.activeFilter]}”`}
-            </Text>
-            <Text style={styles.emptySub}>
-              {trimmedSearch
-                ? "Spróbuj innego słowa kluczowego, kodu znaku (np. B-20) lub wyczyść filtr."
-                : session.activeFilter === "unanswered"
-                  ? "Świetna robota! Odpowiedziałeś na wszystkie pytania w tym widoku."
-                  : "Oznacz pytania podczas nauki, aby pojawiły się w tej zakładce."}
-            </Text>
+      <View style={styles.swipeContainer} {...swipePanHandlers}>
+        <ScrollView
+          ref={scrollRef}
+          style={styles.scroll}
+          contentContainerStyle={styles.scrollContent}
+          keyboardShouldPersistTaps="handled"
+        >
+          {activeQuestion ? (
+            <Animated.View style={[styles.questionStage, swipeAnimatedStyle]}>
+              <MediaViewer
+                mediaPath={activeQuestion.media}
+                questionId={activeQuestion.id}
+              />
+              <QuestionCard
+                question={activeQuestion}
+                progress={activeProgress}
+                searchMeta={activeSearchMeta}
+                onSelectAnswer={handleSelectAnswer}
+                onRetryAnswer={handleRetryAnswer}
+                onToggleReview={handleToggleReview}
+                onToggleExplanation={handleToggleExplanation}
+                onShare={handleShare}
+                onSelectTag={handleSearchQueryChange}
+              />
+            </Animated.View>
+          ) : (
+            <View style={styles.emptyState}>
+              <Ionicons
+                name={trimmedSearch ? "search-outline" : "compass-outline"}
+                size={34}
+                color={COLORS.textDim}
+              />
+              <Text style={styles.emptyTitle}>
+                {trimmedSearch
+                  ? `Brak wyników dla „${trimmedSearch}”`
+                  : `Brak pytań w zakładce „${FILTER_LABELS[session.activeFilter]}”`}
+              </Text>
+              <Text style={styles.emptySub}>
+                {trimmedSearch
+                  ? "Spróbuj innego słowa kluczowego, kodu znaku (np. B-20) lub wyczyść filtr."
+                  : session.activeFilter === "unanswered"
+                    ? "Świetna robota! Odpowiedziałeś na wszystkie pytania w tym widoku."
+                    : "Oznacz pytania podczas nauki, aby pojawiły się w tej zakładce."}
+              </Text>
 
-            <View style={styles.emptyActions}>
-              {trimmedSearch ? (
-                <Pressable
-                  onPress={() => handleSearchQueryChange("")}
-                  style={({ pressed }) => [styles.primaryBtn, pressed && styles.pressed]}
-                >
-                  <Text style={styles.primaryBtnText}>Wyczyść wyszukiwanie</Text>
-                </Pressable>
-              ) : null}
+              <View style={styles.emptyActions}>
+                {trimmedSearch ? (
+                  <Pressable
+                    onPress={() => handleSearchQueryChange("")}
+                    style={({ pressed }) => [styles.primaryBtn, pressed && styles.pressed]}
+                  >
+                    <Text style={styles.primaryBtnText}>Wyczyść wyszukiwanie</Text>
+                  </Pressable>
+                ) : null}
 
-              {session.activeFilter !== "all" ? (
-                <Pressable
-                  onPress={() => handleSelectFilter("all")}
-                  style={({ pressed }) => [styles.secondaryBtn, pressed && styles.pressed]}
-                >
-                  <Text style={styles.secondaryBtnText}>Pokaż wszystkie</Text>
-                </Pressable>
-              ) : null}
+                {session.activeFilter !== "all" ? (
+                  <Pressable
+                    onPress={() => handleSelectFilter("all")}
+                    style={({ pressed }) => [styles.secondaryBtn, pressed && styles.pressed]}
+                  >
+                    <Text style={styles.secondaryBtnText}>Pokaż wszystkie</Text>
+                  </Pressable>
+                ) : null}
+              </View>
             </View>
-          </View>
-        )}
-      </ScrollView>
+          )}
+        </ScrollView>
+      </View>
 
       {activeQuestion && (
         <BottomNav
@@ -1028,6 +1040,9 @@ const styles = StyleSheet.create({
     fontSize: 13,
     textAlign: "center",
   },
+  swipeContainer: {
+    flex: 1,
+  },
   scroll: {
     flex: 1,
   },
@@ -1035,6 +1050,9 @@ const styles = StyleSheet.create({
     padding: 12,
     gap: 12,
     paddingBottom: 24,
+  },
+  questionStage: {
+    gap: 12,
   },
   emptyState: {
     marginTop: 28,
