@@ -186,4 +186,98 @@ describe("mobile sqlite-db (real SQLite)", () => {
     expect(q20?.needsExplanation).toBe(true);
     expect(merged.session.lastByFilter).toEqual({ all: "30", review: "20" });
   });
+
+  it("batches multi-chunk progress imports (125 items) accurately in replace and merge modes", async () => {
+    let runAsyncCalls = 0;
+    const baseDriver = createNodeSqliteDriver(rawDb);
+    const countingDriver: SqliteDriver = {
+      ...baseDriver,
+      async runAsync(source: string, ...params: SqliteBindValue[]) {
+        runAsyncCalls++;
+        return baseDriver.runAsync(source, ...params);
+      },
+    };
+    const countedStore = createProgressStore(async () => countingDriver);
+    await countedStore.init();
+
+    const makeItems = (startId: number, count: number, timestampBase: number, answer: string) =>
+      Array.from({ length: count }, (_, idx) => {
+        const id = String(startId + idx);
+        const isCorrect = idx % 3 !== 0;
+        return {
+          questionId: id,
+          lastAnswer: answer,
+          isCorrect,
+          answeredAt: timestampBase + idx,
+          firstAnsweredAt: timestampBase + idx,
+          attempts: 1,
+          wrongCount: isCorrect ? 0 : 1,
+          needsReview: !isCorrect,
+          needsExplanation: idx % 5 === 0,
+          updatedAt: timestampBase + idx,
+        };
+      });
+
+    const replacePayload = parseAndValidateExport(
+      JSON.stringify({
+        schemaVersion: 1,
+        exportedAt: 10_000,
+        catalogVersion: "07.2026",
+        session: {
+          activeFilter: "all",
+          currentQuestionId: "1001",
+          lastByFilter: { all: "1001" },
+          searchQuery: "",
+          searchQuestionId: null,
+          updatedAt: 10_000,
+        },
+        progress: makeItems(1000, 125, 1_000, "T"),
+      })
+    );
+
+    runAsyncCalls = 0;
+    const replaced = await countedStore.importProgressPayload(replacePayload, "replace");
+    expect(replaced.progressMap.size).toBe(125);
+    // 1 DELETE + 3 batched INSERTs (50 + 50 + 25) + 1 meta UPSERT = 5 statements (not 127!)
+    expect(runAsyncCalls).toBe(5);
+
+    const reloadedAfterReplace = await countedStore.getAllProgress();
+    expect(reloadedAfterReplace.size).toBe(125);
+    expect(reloadedAfterReplace.get("1000")).toEqual(replacePayload.progress[0]);
+    expect(reloadedAfterReplace.get("1124")).toEqual(replacePayload.progress[124]);
+
+    // Merge 125 incoming items: 50 overlapping (1075..1124) with newer answers + 75 brand new (1125..1199)
+    const mergePayload = parseAndValidateExport(
+      JSON.stringify({
+        schemaVersion: 1,
+        exportedAt: 20_000,
+        catalogVersion: "07.2026",
+        session: {
+          activeFilter: "review",
+          currentQuestionId: "1199",
+          lastByFilter: { review: "1199" },
+          searchQuery: "",
+          searchQuestionId: null,
+          updatedAt: 20_000,
+        },
+        progress: makeItems(1075, 125, 5_000, "N"),
+      })
+    );
+
+    runAsyncCalls = 0;
+    const merged = await countedStore.importProgressPayload(mergePayload, "merge");
+    expect(merged.progressMap.size).toBe(200);
+    // 3 batched INSERTs (50 + 50 + 25) + 1 meta UPSERT = 4 statements (not 126!)
+    expect(runAsyncCalls).toBe(4);
+
+    const reloadedAfterMerge = await countedStore.getAllProgress();
+    expect(reloadedAfterMerge.size).toBe(200);
+    // Overlapping item #1075 kept earlier firstAnsweredAt and took newer lastAnswer "N"
+    const overlap = reloadedAfterMerge.get("1075");
+    expect(overlap?.lastAnswer).toBe("N");
+    expect(overlap?.firstAnsweredAt).toBe(1_075);
+    expect(overlap?.answeredAt).toBe(5_000);
+    // Brand new item #1199 persisted accurately
+    expect(reloadedAfterMerge.get("1199")?.lastAnswer).toBe("N");
+  });
 });

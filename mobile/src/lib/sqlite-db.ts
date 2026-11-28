@@ -63,7 +63,10 @@ CREATE TABLE IF NOT EXISTS meta (
 );
 `;
 
-const UPSERT_PROGRESS_SQL = `
+const PROGRESS_BATCH_CHUNK_SIZE = 50;
+const SINGLE_ROW_PLACEHOLDERS = "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+
+const UPSERT_PROGRESS_PREFIX = `
 INSERT INTO progress (
   question_id,
   last_answer,
@@ -75,7 +78,9 @@ INSERT INTO progress (
   needs_review,
   needs_explanation,
   updated_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+) VALUES `;
+
+const UPSERT_PROGRESS_SUFFIX = `
 ON CONFLICT(question_id) DO UPDATE SET
   last_answer = excluded.last_answer,
   is_correct = excluded.is_correct,
@@ -87,6 +92,14 @@ ON CONFLICT(question_id) DO UPDATE SET
   needs_explanation = excluded.needs_explanation,
   updated_at = excluded.updated_at
 `;
+
+function buildBatchUpsertSql(rowCount: number): string {
+  const placeholders = new Array<string>(rowCount).fill(SINGLE_ROW_PLACEHOLDERS).join(", ");
+  return `${UPSERT_PROGRESS_PREFIX}${placeholders}${UPSERT_PROGRESS_SUFFIX}`;
+}
+
+const UPSERT_PROGRESS_SQL = buildBatchUpsertSql(1);
+const FULL_BATCH_UPSERT_SQL = buildBatchUpsertSql(PROGRESS_BATCH_CHUNK_SIZE);
 
 const UPSERT_META_SQL = `
 INSERT INTO meta (key, value) VALUES (?, ?)
@@ -182,6 +195,30 @@ export function createProgressStore(getDriver: () => Promise<SqliteDriver>): Pro
 
   async function writeProgressRow(driver: SqliteDriver, item: QuestionProgress): Promise<void> {
     await driver.runAsync(UPSERT_PROGRESS_SQL, ...progressToParams(item));
+  }
+
+  async function writeProgressBatch(
+    driver: SqliteDriver,
+    items: QuestionProgress[]
+  ): Promise<void> {
+    if (items.length === 0) return;
+
+    for (let offset = 0; offset < items.length; offset += PROGRESS_BATCH_CHUNK_SIZE) {
+      const end = Math.min(offset + PROGRESS_BATCH_CHUNK_SIZE, items.length);
+      const count = end - offset;
+      const sql =
+        count === PROGRESS_BATCH_CHUNK_SIZE
+          ? FULL_BATCH_UPSERT_SQL
+          : count === 1
+            ? UPSERT_PROGRESS_SQL
+            : buildBatchUpsertSql(count);
+
+      const params: SqliteBindValue[] = [];
+      for (let i = offset; i < end; i++) {
+        params.push(...progressToParams(items[i]));
+      }
+      await driver.runAsync(sql, ...params);
+    }
   }
 
   async function readStoredSession(driver: SqliteDriver): Promise<SessionState | null> {
@@ -313,9 +350,9 @@ export function createProgressStore(getDriver: () => Promise<SqliteDriver>): Pro
         if (mode === "replace") {
           await driver.runAsync("DELETE FROM progress");
           for (const item of payload.progress) {
-            await writeProgressRow(driver, item);
             nextMap.set(item.questionId, item);
           }
+          await writeProgressBatch(driver, Array.from(nextMap.values()));
           nextSession = {
             key: "session",
             ...payload.session,
@@ -331,12 +368,14 @@ export function createProgressStore(getDriver: () => Promise<SqliteDriver>): Pro
           nextMap.set(item.questionId, item);
         }
 
+        const updatedItems = new Map<string, QuestionProgress>();
         for (const incoming of payload.progress) {
           const existing = nextMap.get(incoming.questionId);
           const merged = existing ? mergeProgressItems(existing, incoming) : incoming;
-          await writeProgressRow(driver, merged);
           nextMap.set(merged.questionId, merged);
+          updatedItems.set(merged.questionId, merged);
         }
+        await writeProgressBatch(driver, Array.from(updatedItems.values()));
 
         const existingSession = (await readStoredSession(driver)) ?? createDefaultSession(0);
         nextSession = mergeSessionStates(existingSession, payload.session);
