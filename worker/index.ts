@@ -1,9 +1,24 @@
+import { PRIVACY_POLICY_HTML } from "./privacy-policy";
+
 export interface Env {
   ASSETS: Fetcher;
   MEDIA_BUCKET: R2Bucket;
 }
 
 const MEDIA_KEY_PATTERN = /^media\/[a-f0-9]+\.(mp4|jpg)$/;
+const PRIVACY_POLICY_PATHS = new Set(["/polityka-prywatnosci", "/polityka-prywatnosci/"]);
+
+const MEDIA_CORS_HEADERS: Record<string, string> = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Expose-Headers": "Content-Range, Content-Length, Accept-Ranges, ETag",
+};
+
+function applyMediaCorsHeaders(headers: Headers): Headers {
+  for (const [name, value] of Object.entries(MEDIA_CORS_HEADERS)) {
+    headers.set(name, value);
+  }
+  return headers;
+}
 
 function getContentType(key: string): string {
   return key.endsWith(".mp4") ? "video/mp4" : "image/jpeg";
@@ -32,7 +47,7 @@ export function parseR2Range(
 }
 
 function buildMediaHeaders(key: string, object: R2Object): Headers {
-  const headers = new Headers();
+  const headers = applyMediaCorsHeaders(new Headers());
   headers.set("Content-Type", object.httpMetadata?.contentType ?? getContentType(key));
   headers.set("Accept-Ranges", "bytes");
   headers.set("Cache-Control", "public, max-age=31536000, immutable");
@@ -53,7 +68,7 @@ function matchesIfNoneMatch(request: Request, httpEtag: string | undefined): boo
     .some((part) => part === "*" || part === normalizedEtag);
 }
 
-async function handleMediaRequest(request: Request, env: Env, key: string): Promise<Response> {
+function handlePrivacyPolicyRequest(request: Request): Response {
   if (request.method !== "GET" && request.method !== "HEAD") {
     return new Response("Method Not Allowed", {
       status: 405,
@@ -61,14 +76,50 @@ async function handleMediaRequest(request: Request, env: Env, key: string): Prom
     });
   }
 
+  const headers = new Headers({
+    "Content-Type": "text/html; charset=utf-8",
+    "Cache-Control": "public, max-age=3600",
+    "X-Content-Type-Options": "nosniff",
+  });
+
+  if (request.method === "HEAD") {
+    return new Response(null, { status: 200, headers });
+  }
+
+  return new Response(PRIVACY_POLICY_HTML, { status: 200, headers });
+}
+
+async function handleMediaRequest(request: Request, env: Env, key: string): Promise<Response> {
+  if (request.method === "OPTIONS") {
+    const headers = applyMediaCorsHeaders(new Headers());
+    headers.set("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS");
+    headers.set("Access-Control-Allow-Headers", "Range, If-None-Match");
+    headers.set("Access-Control-Max-Age", "86400");
+    return new Response(null, { status: 204, headers });
+  }
+
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    const headers = applyMediaCorsHeaders(new Headers({ Allow: "GET, HEAD, OPTIONS" }));
+    return new Response("Method Not Allowed", {
+      status: 405,
+      headers,
+    });
+  }
+
   if (!MEDIA_KEY_PATTERN.test(key)) {
-    return new Response("Not Found", { status: 404 });
+    return new Response("Not Found", {
+      status: 404,
+      headers: applyMediaCorsHeaders(new Headers()),
+    });
   }
 
   if (request.method === "HEAD") {
     const headObj = await env.MEDIA_BUCKET.head(key);
     if (!headObj) {
-      return new Response("Not Found", { status: 404 });
+      return new Response("Not Found", {
+        status: 404,
+        headers: applyMediaCorsHeaders(new Headers()),
+      });
     }
     if (matchesIfNoneMatch(request, headObj.httpEtag)) {
       return new Response(null, { status: 304, headers: buildMediaHeaders(key, headObj) });
@@ -89,14 +140,20 @@ async function handleMediaRequest(request: Request, env: Env, key: string): Prom
   } catch {
     const headObj = await env.MEDIA_BUCKET.head(key);
     const totalSize = headObj ? headObj.size : "*";
+    const headers = applyMediaCorsHeaders(
+      new Headers({ "Content-Range": `bytes */${totalSize}` })
+    );
     return new Response("Range Not Satisfiable", {
       status: 416,
-      headers: { "Content-Range": `bytes */${totalSize}` },
+      headers,
     });
   }
 
   if (!object) {
-    return new Response("Not Found", { status: 404 });
+    return new Response("Not Found", {
+      status: 404,
+      headers: applyMediaCorsHeaders(new Headers()),
+    });
   }
 
   if (!hasRangeHeader && matchesIfNoneMatch(request, object.httpEtag)) {
@@ -127,6 +184,10 @@ export default {
     if (url.pathname.startsWith("/media/")) {
       const key = url.pathname.slice(1);
       return handleMediaRequest(request, env, key);
+    }
+
+    if (PRIVACY_POLICY_PATHS.has(url.pathname)) {
+      return handlePrivacyPolicyRequest(request);
     }
 
     return env.ASSETS.fetch(request);
