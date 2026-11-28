@@ -20,6 +20,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       CF_SEND_TELEMETRY: "false"
+      VITE_MEDIA_BASE_URL: "https://mototeoria-media.softica.pl"
     steps:
       - name: Checkout
         uses: actions/checkout@v6

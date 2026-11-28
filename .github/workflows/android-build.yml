@@ -20,7 +20,7 @@ on:
         description: "Base URL for /media/* assets"
         type: string
         required: false
-        default: "https://mototeoria.softica.pl"
+        default: "https://mototeoria-media.softica.pl"
 
 permissions:
   contents: read
@@ -33,7 +33,7 @@ jobs:
   build-android:
     runs-on: ubuntu-latest
     env:
-      EXPO_PUBLIC_MEDIA_BASE_URL: ${{ inputs.media_base_url || 'https://mototeoria.softica.pl' }}
+      EXPO_PUBLIC_MEDIA_BASE_URL: ${{ inputs.media_base_url || 'https://mototeoria-media.softica.pl' }}
       CI: "true"
       CCACHE_DIR: /home/runner/.ccache
       CCACHE_MAXSIZE: 1G
