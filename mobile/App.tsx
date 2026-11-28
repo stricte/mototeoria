@@ -826,25 +826,23 @@ function MotoTeoriaApp() {
           keyboardShouldPersistTaps="handled"
         >
           {activeQuestion ? (
-            <View style={styles.questionStage}>
+            <Animated.View style={[styles.questionStage, swipeAnimatedStyle]}>
               <MediaViewer
                 mediaPath={activeQuestion.media}
                 questionId={activeQuestion.id}
               />
-              <Animated.View style={swipeAnimatedStyle}>
-                <QuestionCard
-                  question={activeQuestion}
-                  progress={activeProgress}
-                  searchMeta={activeSearchMeta}
-                  onSelectAnswer={handleSelectAnswer}
-                  onRetryAnswer={handleRetryAnswer}
-                  onToggleReview={handleToggleReview}
-                  onToggleExplanation={handleToggleExplanation}
-                  onShare={handleShare}
-                  onSelectTag={handleSearchQueryChange}
-                />
-              </Animated.View>
-            </View>
+              <QuestionCard
+                question={activeQuestion}
+                progress={activeProgress}
+                searchMeta={activeSearchMeta}
+                onSelectAnswer={handleSelectAnswer}
+                onRetryAnswer={handleRetryAnswer}
+                onToggleReview={handleToggleReview}
+                onToggleExplanation={handleToggleExplanation}
+                onShare={handleShare}
+                onSelectTag={handleSearchQueryChange}
+              />
+            </Animated.View>
           ) : (
             <View style={styles.emptyState}>
               <Ionicons
@@ -1044,6 +1042,7 @@ const styles = StyleSheet.create({
   },
   swipeContainer: {
     flex: 1,
+    overflow: "hidden",
   },
   scroll: {
     flex: 1,
