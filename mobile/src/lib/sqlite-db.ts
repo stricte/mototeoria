@@ -1,0 +1,375 @@
+import type {
+  ProgressExportV1,
+  QuestionProgress,
+  SessionState,
+} from "../../../shared/types";
+import {
+  applyAnswerToProgress,
+  clearAnswerFromProgress,
+  createDefaultSession,
+  createEmptyProgress,
+  mergeProgressItems,
+  mergeSessionStates,
+  normalizeStoredSession,
+} from "../../../shared/progress-core";
+
+export const SQLITE_DB_NAME = "mototeoria.db";
+
+export type SqliteBindValue = string | number | null;
+
+export interface SqliteDriver {
+  execAsync(source: string): Promise<void>;
+  runAsync(source: string, ...params: SqliteBindValue[]): Promise<unknown>;
+  getFirstAsync<T>(source: string, ...params: SqliteBindValue[]): Promise<T | null>;
+  getAllAsync<T>(source: string, ...params: SqliteBindValue[]): Promise<T[]>;
+  withTransactionAsync(task: () => Promise<void>): Promise<void>;
+}
+
+interface ProgressRow {
+  question_id: string;
+  last_answer: string | null;
+  is_correct: number | null;
+  answered_at: number | null;
+  first_answered_at: number | null;
+  attempts: number;
+  wrong_count: number;
+  needs_review: number;
+  needs_explanation: number;
+  updated_at: number;
+}
+
+interface MetaRow {
+  key: string;
+  value: string;
+}
+
+const SCHEMA_SQL = `
+PRAGMA journal_mode = WAL;
+CREATE TABLE IF NOT EXISTS progress (
+  question_id TEXT PRIMARY KEY NOT NULL,
+  last_answer TEXT,
+  is_correct INTEGER,
+  answered_at INTEGER,
+  first_answered_at INTEGER,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  wrong_count INTEGER NOT NULL DEFAULT 0,
+  needs_review INTEGER NOT NULL DEFAULT 0,
+  needs_explanation INTEGER NOT NULL DEFAULT 0,
+  updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS meta (
+  key TEXT PRIMARY KEY NOT NULL,
+  value TEXT NOT NULL
+);
+`;
+
+const UPSERT_PROGRESS_SQL = `
+INSERT INTO progress (
+  question_id,
+  last_answer,
+  is_correct,
+  answered_at,
+  first_answered_at,
+  attempts,
+  wrong_count,
+  needs_review,
+  needs_explanation,
+  updated_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(question_id) DO UPDATE SET
+  last_answer = excluded.last_answer,
+  is_correct = excluded.is_correct,
+  answered_at = excluded.answered_at,
+  first_answered_at = excluded.first_answered_at,
+  attempts = excluded.attempts,
+  wrong_count = excluded.wrong_count,
+  needs_review = excluded.needs_review,
+  needs_explanation = excluded.needs_explanation,
+  updated_at = excluded.updated_at
+`;
+
+const UPSERT_META_SQL = `
+INSERT INTO meta (key, value) VALUES (?, ?)
+ON CONFLICT(key) DO UPDATE SET value = excluded.value
+`;
+
+function rowToProgress(row: ProgressRow): QuestionProgress {
+  return {
+    questionId: row.question_id,
+    lastAnswer: row.last_answer,
+    isCorrect: row.is_correct === null ? null : row.is_correct === 1,
+    answeredAt: row.answered_at,
+    firstAnsweredAt: row.first_answered_at,
+    attempts: row.attempts,
+    wrongCount: row.wrong_count,
+    needsReview: row.needs_review === 1,
+    needsExplanation: row.needs_explanation === 1,
+    updatedAt: row.updated_at,
+  };
+}
+
+function progressToParams(item: QuestionProgress): SqliteBindValue[] {
+  return [
+    item.questionId,
+    item.lastAnswer,
+    item.isCorrect === null ? null : item.isCorrect ? 1 : 0,
+    item.answeredAt,
+    item.firstAnsweredAt,
+    item.attempts,
+    item.wrongCount,
+    item.needsReview ? 1 : 0,
+    item.needsExplanation ? 1 : 0,
+    item.updatedAt,
+  ];
+}
+
+export interface ProgressStore {
+  init(): Promise<void>;
+  getAllProgress(): Promise<Map<string, QuestionProgress>>;
+  getProgress(questionId: string): Promise<QuestionProgress | undefined>;
+  recordAnswer(
+    questionId: string,
+    choiceKey: string,
+    isCorrect: boolean,
+    now?: number
+  ): Promise<QuestionProgress>;
+  clearAnswer(questionId: string, now?: number): Promise<QuestionProgress>;
+  setNeedsReview(
+    questionId: string,
+    needsReview: boolean,
+    now?: number
+  ): Promise<QuestionProgress>;
+  setNeedsExplanation(
+    questionId: string,
+    needsExplanation: boolean,
+    now?: number
+  ): Promise<QuestionProgress>;
+  getSession(): Promise<SessionState>;
+  saveSession(session: SessionState): Promise<void>;
+  importProgressPayload(
+    payload: ProgressExportV1,
+    mode: "replace" | "merge"
+  ): Promise<{ progressMap: Map<string, QuestionProgress>; session: SessionState }>;
+  clearAllProgress(): Promise<void>;
+}
+
+export function createProgressStore(getDriver: () => Promise<SqliteDriver>): ProgressStore {
+  let initializedPromise: Promise<void> | null = null;
+  let dbEpoch = 0;
+
+  async function ensureReady(): Promise<SqliteDriver> {
+    const driver = await getDriver();
+    if (!initializedPromise) {
+      initializedPromise = driver.execAsync(SCHEMA_SQL).catch((err) => {
+        initializedPromise = null;
+        throw err;
+      });
+    }
+    await initializedPromise;
+    return driver;
+  }
+
+  async function readProgressRow(
+    driver: SqliteDriver,
+    questionId: string
+  ): Promise<QuestionProgress | undefined> {
+    const row = await driver.getFirstAsync<ProgressRow>(
+      "SELECT * FROM progress WHERE question_id = ?",
+      questionId
+    );
+    return row ? rowToProgress(row) : undefined;
+  }
+
+  async function writeProgressRow(driver: SqliteDriver, item: QuestionProgress): Promise<void> {
+    await driver.runAsync(UPSERT_PROGRESS_SQL, ...progressToParams(item));
+  }
+
+  async function readStoredSession(driver: SqliteDriver): Promise<SessionState | null> {
+    const row = await driver.getFirstAsync<MetaRow>(
+      "SELECT key, value FROM meta WHERE key = ?",
+      "session"
+    );
+    if (!row) return null;
+    try {
+      const parsed = JSON.parse(row.value) as Partial<SessionState>;
+      return normalizeStoredSession(parsed);
+    } catch {
+      return null;
+    }
+  }
+
+  return {
+    async init(): Promise<void> {
+      await ensureReady();
+    },
+
+    async getAllProgress(): Promise<Map<string, QuestionProgress>> {
+      const driver = await ensureReady();
+      const rows = await driver.getAllAsync<ProgressRow>("SELECT * FROM progress");
+      const map = new Map<string, QuestionProgress>();
+      for (const row of rows) {
+        const item = rowToProgress(row);
+        map.set(item.questionId, item);
+      }
+      return map;
+    },
+
+    async getProgress(questionId: string): Promise<QuestionProgress | undefined> {
+      const driver = await ensureReady();
+      return readProgressRow(driver, questionId);
+    },
+
+    async recordAnswer(
+      questionId: string,
+      choiceKey: string,
+      isCorrect: boolean,
+      now = Date.now()
+    ): Promise<QuestionProgress> {
+      const driver = await ensureReady();
+      let updated!: QuestionProgress;
+      await driver.withTransactionAsync(async () => {
+        const existing = await readProgressRow(driver, questionId);
+        updated = applyAnswerToProgress(existing, questionId, choiceKey, isCorrect, now);
+        await writeProgressRow(driver, updated);
+      });
+      return updated;
+    },
+
+    async clearAnswer(questionId: string, now = Date.now()): Promise<QuestionProgress> {
+      const driver = await ensureReady();
+      let updated!: QuestionProgress;
+      await driver.withTransactionAsync(async () => {
+        const existing = await readProgressRow(driver, questionId);
+        updated = clearAnswerFromProgress(existing, questionId, now);
+        await writeProgressRow(driver, updated);
+      });
+      return updated;
+    },
+
+    async setNeedsReview(
+      questionId: string,
+      needsReview: boolean,
+      now = Date.now()
+    ): Promise<QuestionProgress> {
+      const driver = await ensureReady();
+      let updated!: QuestionProgress;
+      await driver.withTransactionAsync(async () => {
+        const existing = (await readProgressRow(driver, questionId)) ?? createEmptyProgress(questionId, now);
+        updated = {
+          ...existing,
+          needsReview,
+          updatedAt: now,
+        };
+        await writeProgressRow(driver, updated);
+      });
+      return updated;
+    },
+
+    async setNeedsExplanation(
+      questionId: string,
+      needsExplanation: boolean,
+      now = Date.now()
+    ): Promise<QuestionProgress> {
+      const driver = await ensureReady();
+      let updated!: QuestionProgress;
+      await driver.withTransactionAsync(async () => {
+        const existing = (await readProgressRow(driver, questionId)) ?? createEmptyProgress(questionId, now);
+        updated = {
+          ...existing,
+          needsExplanation,
+          updatedAt: now,
+        };
+        await writeProgressRow(driver, updated);
+      });
+      return updated;
+    },
+
+    async getSession(): Promise<SessionState> {
+      const driver = await ensureReady();
+      const stored = await readStoredSession(driver);
+      return stored ?? createDefaultSession();
+    },
+
+    async saveSession(session: SessionState): Promise<void> {
+      const epoch = dbEpoch;
+      const driver = await ensureReady();
+      if (epoch !== dbEpoch) return;
+      const normalized: SessionState = {
+        ...session,
+        key: "session",
+      };
+      await driver.runAsync(UPSERT_META_SQL, "session", JSON.stringify(normalized));
+    },
+
+    async importProgressPayload(
+      payload: ProgressExportV1,
+      mode: "replace" | "merge"
+    ): Promise<{ progressMap: Map<string, QuestionProgress>; session: SessionState }> {
+      const driver = await ensureReady();
+      const nextMap = new Map<string, QuestionProgress>();
+      let nextSession: SessionState = createDefaultSession();
+
+      await driver.withTransactionAsync(async () => {
+        if (mode === "replace") {
+          await driver.runAsync("DELETE FROM progress");
+          for (const item of payload.progress) {
+            await writeProgressRow(driver, item);
+            nextMap.set(item.questionId, item);
+          }
+          nextSession = {
+            key: "session",
+            ...payload.session,
+          };
+          await driver.runAsync(UPSERT_META_SQL, "session", JSON.stringify(nextSession));
+          return;
+        }
+
+        // Merge mode
+        const existingRows = await driver.getAllAsync<ProgressRow>("SELECT * FROM progress");
+        for (const row of existingRows) {
+          const item = rowToProgress(row);
+          nextMap.set(item.questionId, item);
+        }
+
+        for (const incoming of payload.progress) {
+          const existing = nextMap.get(incoming.questionId);
+          const merged = existing ? mergeProgressItems(existing, incoming) : incoming;
+          await writeProgressRow(driver, merged);
+          nextMap.set(merged.questionId, merged);
+        }
+
+        const existingSession = (await readStoredSession(driver)) ?? createDefaultSession(0);
+        nextSession = mergeSessionStates(existingSession, payload.session);
+        await driver.runAsync(UPSERT_META_SQL, "session", JSON.stringify(nextSession));
+      });
+
+      return { progressMap: nextMap, session: nextSession };
+    },
+
+    async clearAllProgress(): Promise<void> {
+      dbEpoch++;
+      const driver = await ensureReady();
+      await driver.withTransactionAsync(async () => {
+        await driver.runAsync("DELETE FROM progress");
+        await driver.runAsync("DELETE FROM meta");
+      });
+    },
+  };
+}
+
+let defaultDriverPromise: Promise<SqliteDriver> | null = null;
+
+async function getExpoSqliteDriver(): Promise<SqliteDriver> {
+  if (!defaultDriverPromise) {
+    defaultDriverPromise = import("expo-sqlite")
+      .then((SQLite) => SQLite.openDatabaseAsync(SQLITE_DB_NAME))
+      .then((db) => db as unknown as SqliteDriver)
+      .catch((err) => {
+        defaultDriverPromise = null;
+        throw err;
+      });
+  }
+  return defaultDriverPromise;
+}
+
+export const mobileDb: ProgressStore = createProgressStore(getExpoSqliteDriver);

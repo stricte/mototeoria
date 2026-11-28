@@ -1,0 +1,21 @@
+import { formatQuestionPath, resolveMediaUrlWithBase } from "../../../shared/catalog-core";
+
+export const APP_DISPLAY_NAME = "MotoTeoria";
+export const APP_PACKAGE_ID = "pl.softica.mototeoria";
+export const DEFAULT_MEDIA_BASE_URL = "https://mototeoria.softica.pl";
+export const PRIVACY_POLICY_URL = "https://mototeoria.softica.pl/polityka-prywatnosci";
+export const OFFICIAL_SOURCE_URL = "https://www.gov.pl/web/infrastruktura/prawo-jazdy";
+
+export function getMediaBaseUrl(): string {
+  const configured = process.env.EXPO_PUBLIC_MEDIA_BASE_URL?.trim();
+  return configured && configured.length > 0 ? configured : DEFAULT_MEDIA_BASE_URL;
+}
+
+export function resolveMobileMediaUrl(mediaPath: string | null): string | null {
+  return resolveMediaUrlWithBase(mediaPath, getMediaBaseUrl());
+}
+
+export function buildQuestionShareUrl(questionId: string): string {
+  const base = getMediaBaseUrl().replace(/\/+$/, "");
+  return `${base}${formatQuestionPath(questionId)}`;
+}
