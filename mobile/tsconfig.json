@@ -1,0 +1,27 @@
+{
+  "extends": "expo/tsconfig.base",
+  "compilerOptions": {
+    "strict": true,
+    "resolveJsonModule": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noFallthroughCasesInSwitch": true
+  },
+  "include": [
+    "App.tsx",
+    "index.ts",
+    "src/**/*.ts",
+    "src/**/*.tsx",
+    "../shared/types.ts",
+    "../shared/search.ts",
+    "../shared/catalog-core.ts",
+    "../shared/progress-core.ts",
+    "../shared/index.ts"
+  ],
+  "exclude": [
+    "node_modules",
+    "android",
+    "ios",
+    "src/**/__tests__/**"
+  ]
+}
