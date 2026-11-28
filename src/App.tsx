@@ -75,6 +75,7 @@ export function App() {
   const [searchMeta, setSearchMeta] = useState<Record<string, QuestionSearchMeta>>({});
   const [searchQuery, setSearchQuery] = useState("");
   const [searchQuestionId, setSearchQuestionId] = useState<string | null>(null);
+  const [pinnedUnansweredId, setPinnedUnansweredId] = useState<string | null>(null);
   const [progressMap, setProgressMap] = useState<Map<string, QuestionProgress>>(new Map());
   const [session, setSession] = useState<SessionState>(() => createDefaultSession());
   const [deepLinkQuestionId, setDeepLinkQuestionId] = useState<string | null>(null);
@@ -188,10 +189,16 @@ export function App() {
 
   const hasActiveSearch = searchQuery.trim().length > 0;
 
-  const baseFilteredQuestions = useMemo(
-    () => getFilteredQuestions(questions, session.activeFilter, progressMap),
-    [questions, session.activeFilter, progressMap]
-  );
+  const baseFilteredQuestions = useMemo(() => {
+    if (session.activeFilter !== "unanswered" || !pinnedUnansweredId) {
+      return getFilteredQuestions(questions, session.activeFilter, progressMap);
+    }
+    return questions.filter((q) => {
+      if (q.id === pinnedUnansweredId) return true;
+      const p = progressMap.get(q.id);
+      return !p || p.lastAnswer === null;
+    });
+  }, [pinnedUnansweredId, progressMap, questions, session.activeFilter]);
 
   const filteredQuestions = useMemo(() => {
     if (!hasActiveSearch) return baseFilteredQuestions;
@@ -261,6 +268,8 @@ export function App() {
 
   const navigateInSession = useCallback(
     (targetQuestionId: string, targetFilter?: FilterMode) => {
+      setPinnedUnansweredId(null);
+
       // When browsing keyword search results without switching filter tab, preserve normal session position
       if (hasActiveSearch && targetFilter === undefined) {
         setDeepLinkQuestionId(null);
@@ -293,6 +302,7 @@ export function App() {
   const handleSearchQueryChange = useCallback((nextQuery: string) => {
     setDeepLinkQuestionId(null);
     setDeepLinkMissingId(null);
+    setPinnedUnansweredId(null);
     setSearchQuery(nextQuery);
     setSearchQuestionId(null);
   }, []);
@@ -301,6 +311,7 @@ export function App() {
     (nextFilter: FilterMode) => {
       setDeepLinkQuestionId(null);
       setDeepLinkMissingId(null);
+      setPinnedUnansweredId(null);
       setSearchQuestionId(null);
       const nextList = getFilteredQuestions(questions, nextFilter, progressMap);
       const remembered = session.lastByFilter[nextFilter];
@@ -359,6 +370,10 @@ export function App() {
       const isCorrect = choiceKey === activeQuestion.answer;
       const now = Date.now();
 
+      if (session.activeFilter === "unanswered" && !deepLinkQuestionId) {
+        setPinnedUnansweredId(questionId);
+      }
+
       setProgressMap((prev) => {
         const next = new Map(prev);
         next.set(
@@ -399,6 +414,8 @@ export function App() {
     if (!activeQuestion) return;
     const questionId = activeQuestion.id;
     const now = Date.now();
+
+    setPinnedUnansweredId(null);
 
     setProgressMap((prev) => {
       const next = new Map(prev);
@@ -590,6 +607,7 @@ export function App() {
       setProgressMap(result.progressMap);
       setSession(result.session);
       setDeepLinkQuestionId(null);
+      setPinnedUnansweredId(null);
       const nextId = resolveResumeQuestionId(
         questions,
         questionIndex,
@@ -615,6 +633,9 @@ export function App() {
     setProgressMap(new Map());
     setSession(freshSession);
     setDeepLinkQuestionId(null);
+    setPinnedUnansweredId(null);
+    setSearchQuery("");
+    setSearchQuestionId(null);
     if (firstId) {
       window.history.replaceState(null, "", formatQuestionPath(firstId));
     }
@@ -756,7 +777,9 @@ export function App() {
               Brak pytań w widoku „{FILTER_LABELS[session.activeFilter]}”.
             </p>
             <p className="text-xs text-slate-400">
-              Pytania trafiają tutaj po błędnej odpowiedzi lub ręcznym oznaczeniu.
+              {session.activeFilter === "unanswered"
+                ? "Wszystkie pytania w katalogu mają już udzieloną odpowiedź!"
+                : "Pytania trafiają tutaj po błędnej odpowiedzi lub ręcznym oznaczeniu."}
             </p>
             <button
               type="button"

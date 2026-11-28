@@ -22,6 +22,7 @@ interface PrawoJazdyDB extends DBSchema {
 
 const VALID_FILTERS: ReadonlySet<FilterMode> = new Set([
   "all",
+  "unanswered",
   "podstawowy",
   "specjalistyczny",
   "review",

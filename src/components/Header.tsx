@@ -19,6 +19,7 @@ interface HeaderProps {
 
 const FILTER_ORDER: FilterMode[] = [
   "all",
+  "unanswered",
   "podstawowy",
   "specjalistyczny",
   "review",
@@ -29,6 +30,8 @@ function getFilterCount(filter: FilterMode, stats: CatalogStats): number {
   switch (filter) {
     case "all":
       return stats.total;
+    case "unanswered":
+      return Math.max(0, stats.total - stats.answered);
     case "podstawowy":
       return stats.basicTotal;
     case "specjalistyczny":

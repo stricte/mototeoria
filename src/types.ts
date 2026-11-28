@@ -34,6 +34,7 @@ export interface SearchMetaCatalog {
 
 export type FilterMode =
   | "all"
+  | "unanswered"
   | "podstawowy"
   | "specjalistyczny"
   | "review"
