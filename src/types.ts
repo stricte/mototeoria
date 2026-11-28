@@ -58,6 +58,8 @@ export interface SessionState {
   activeFilter: FilterMode;
   currentQuestionId: string | null;
   lastByFilter: Partial<Record<FilterMode, string>>;
+  searchQuery?: string;
+  searchQuestionId?: string | null;
   updatedAt: number;
 }
 

@@ -35,6 +35,8 @@ export function createDefaultSession(now = Date.now()): SessionState {
     activeFilter: "all",
     currentQuestionId: null,
     lastByFilter: {},
+    searchQuery: "",
+    searchQuestionId: null,
     updatedAt: now,
   };
 }
@@ -231,6 +233,9 @@ export async function getSession(): Promise<SessionState> {
       activeFilter: VALID_FILTERS.has(stored.activeFilter) ? stored.activeFilter : "all",
       currentQuestionId: stored.currentQuestionId ?? null,
       lastByFilter: stored.lastByFilter ?? {},
+      searchQuery: typeof stored.searchQuery === "string" ? stored.searchQuery : "",
+      searchQuestionId:
+        typeof stored.searchQuestionId === "string" ? stored.searchQuestionId : null,
       updatedAt: stored.updatedAt ?? Date.now(),
     };
   } finally {
@@ -238,9 +243,13 @@ export async function getSession(): Promise<SessionState> {
   }
 }
 
+let dbEpoch = 0;
+
 export async function saveSession(session: SessionState): Promise<void> {
+  const epoch = dbEpoch;
   const db = await openAppDb();
   try {
+    if (epoch !== dbEpoch) return;
     await db.put("meta", {
       ...session,
       key: "session",
@@ -350,6 +359,9 @@ export function parseAndValidateExport(jsonText: string): ProgressExportV1 {
       currentQuestionId:
         typeof rawSession.currentQuestionId === "string" ? rawSession.currentQuestionId : null,
       lastByFilter,
+      searchQuery: typeof rawSession.searchQuery === "string" ? rawSession.searchQuery : "",
+      searchQuestionId:
+        typeof rawSession.searchQuestionId === "string" ? rawSession.searchQuestionId : null,
       updatedAt: typeof rawSession.updatedAt === "number" ? rawSession.updatedAt : Date.now(),
     },
     progress: obj.progress.map(sanitizeProgressItem),
@@ -445,6 +457,7 @@ export async function importProgressPayload(
 }
 
 export async function clearAllProgress(): Promise<void> {
+  dbEpoch++;
   const db = await openAppDb();
   try {
     const tx = db.transaction(["progress", "meta"], "readwrite");

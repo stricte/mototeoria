@@ -178,4 +178,42 @@ describe("App keyword search and filtering flow", () => {
     expect(await screen.findByText(/Brak pytań pasujących do „tramwaj”/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Szukaj we wszystkich" })).toBeInTheDocument();
   });
+
+  it("persists active filter, search query, and current search question in IndexedDB across app reopen", async () => {
+    stubFetch(true);
+    const firstRender = render(<App />);
+
+    expect(await screen.findByText(/Nr #99/)).toBeInTheDocument();
+
+    // Switch to "Bez odpowiedzi", search "policjant", and step to 2nd match (#202)
+    fireEvent.click(screen.getByRole("button", { name: /Bez odpowiedzi/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Szukaj pytań po słowach kluczowych/ }));
+    fireEvent.change(screen.getByLabelText("Wyszukaj pytania po słowach kluczowych"), {
+      target: { value: "policjant" },
+    });
+
+    expect(await screen.findByText(/Nr #201/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Następne/ }));
+    expect(await screen.findByText(/Nr #202/)).toBeInTheDocument();
+    expect(screen.getByText(/2 \/ 2 · #202/)).toBeInTheDocument();
+
+    // Wait for IndexedDB session write to flush
+    await waitFor(async () => {
+      const { getSession } = await import("../../lib/db");
+      const saved = await getSession();
+      expect(saved.activeFilter).toBe("unanswered");
+      expect(saved.searchQuery).toBe("policjant");
+      expect(saved.searchQuestionId).toBe("202");
+    });
+
+    // Simulate closing and reopening the app (even with last URL /pytanie/202 in address bar)
+    firstRender.unmount();
+    render(<App />);
+
+    expect(await screen.findByText(/Nr #202/)).toBeInTheDocument();
+    expect(screen.getByText(/2 \/ 2 · #202/)).toBeInTheDocument();
+    expect(screen.getByLabelText("Wyszukaj pytania po słowach kluczowych")).toHaveValue("policjant");
+    // Should resume seamlessly without deep-link banner
+    expect(screen.queryByText(/Otwarto z linku/)).not.toBeInTheDocument();
+  });
 });
