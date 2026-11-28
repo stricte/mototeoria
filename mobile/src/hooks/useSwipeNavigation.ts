@@ -3,11 +3,11 @@ import { useMemo, useRef } from "react";
 import { Animated, PanResponder, useWindowDimensions } from "react-native";
 
 const EDGE_GUARD_PX = 28;
-const ACTIVATE_DX = 18;
-const HORIZONTAL_RATIO = 1.6;
-const COMMIT_DX = 60;
-const FLICK_MIN_DX = 30;
-const FLICK_VELOCITY = 0.45;
+const ACTIVATE_DX = 10;
+const HORIZONTAL_RATIO = 1.35;
+const COMMIT_DX = 55;
+const FLICK_MIN_DX = 28;
+const FLICK_VELOCITY = 0.4;
 
 interface UseSwipeNavigationOptions {
   enabled: boolean;
@@ -23,6 +23,11 @@ interface UseSwipeNavigationOptions {
  * - Swipe right (→) -> Previous question
  *
  * Preserves vertical ScrollView scrolling, tap targets, and Android's edge Back gesture.
+ *
+ * Note: In React Native's PanResponder, `gestureState.x0` is 0 until after `onResponderGrant`.
+ * We therefore record the initial touch position via `onStartShouldSetPanResponderCapture`
+ * (returning `false` so taps and scrolls are never blocked) and compute displacement from
+ * `event.nativeEvent.pageX/pageY`.
  */
 export function useSwipeNavigation({
   enabled,
@@ -34,6 +39,7 @@ export function useSwipeNavigation({
   const { width: screenWidth } = useWindowDimensions();
   const swipeX = useRef(new Animated.Value(0)).current;
   const isAnimatingRef = useRef(false);
+  const startPointRef = useRef<{ x: number; y: number } | null>(null);
 
   const stateRef = useRef({
     enabled,
@@ -56,43 +62,57 @@ export function useSwipeNavigation({
     () =>
       PanResponder.create({
         onStartShouldSetPanResponder: () => false,
+        onStartShouldSetPanResponderCapture: (event) => {
+          const { pageX, pageY } = event.nativeEvent;
+          startPointRef.current = { x: pageX, y: pageY };
+          return false;
+        },
         onMoveShouldSetPanResponder: () => false,
-        onMoveShouldSetPanResponderCapture: (_, gesture) => {
+        onMoveShouldSetPanResponderCapture: (event, gesture) => {
           const { enabled: isEnabled, screenWidth: width } = stateRef.current;
           if (!isEnabled || isAnimatingRef.current) return false;
           if (gesture.numberActiveTouches !== 1) return false;
-          if (gesture.x0 < EDGE_GUARD_PX || gesture.x0 > width - EDGE_GUARD_PX) {
+
+          const start = startPointRef.current;
+          const startX = start ? start.x : event.nativeEvent.pageX;
+          if (startX < EDGE_GUARD_PX || startX > width - EDGE_GUARD_PX) {
             return false;
           }
-          const absDx = Math.abs(gesture.dx);
-          const absDy = Math.abs(gesture.dy);
+
+          const dx = start ? event.nativeEvent.pageX - start.x : gesture.dx;
+          const dy = start ? event.nativeEvent.pageY - start.y : gesture.dy;
+          const absDx = Math.abs(dx);
+          const absDy = Math.abs(dy);
           return absDx > ACTIVATE_DX && absDx > absDy * HORIZONTAL_RATIO;
         },
         onPanResponderTerminationRequest: () => false,
-        onPanResponderMove: (_, gesture) => {
+        onPanResponderMove: (event, gesture) => {
           const { hasPrev: canPrev, hasNext: canNext } = stateRef.current;
-          const canMove = gesture.dx < 0 ? canNext : canPrev;
+          const start = startPointRef.current;
+          const dx = start ? event.nativeEvent.pageX - start.x : gesture.dx;
+          const canMove = dx < 0 ? canNext : canPrev;
           const offset = canMove
-            ? Math.max(-160, Math.min(160, gesture.dx * 0.85))
-            : Math.max(-36, Math.min(36, gesture.dx * 0.22));
+            ? Math.max(-160, Math.min(160, dx * 0.85))
+            : Math.max(-36, Math.min(36, dx * 0.22));
           swipeX.setValue(offset);
         },
-        onPanResponderRelease: (_, gesture) => {
+        onPanResponderRelease: (event, gesture) => {
           const {
             hasPrev: canPrev,
             hasNext: canNext,
             onPrev: goPrevFn,
             onNext: goNextFn,
           } = stateRef.current;
+          const start = startPointRef.current;
+          const dx = start ? event.nativeEvent.pageX - start.x : gesture.dx;
+          startPointRef.current = null;
 
           const shouldGoNext =
             canNext &&
-            (gesture.dx < -COMMIT_DX ||
-              (gesture.dx < -FLICK_MIN_DX && gesture.vx < -FLICK_VELOCITY));
+            (dx < -COMMIT_DX || (dx < -FLICK_MIN_DX && gesture.vx < -FLICK_VELOCITY));
           const shouldGoPrev =
             canPrev &&
-            (gesture.dx > COMMIT_DX ||
-              (gesture.dx > FLICK_MIN_DX && gesture.vx > FLICK_VELOCITY));
+            (dx > COMMIT_DX || (dx > FLICK_MIN_DX && gesture.vx > FLICK_VELOCITY));
 
           if (shouldGoNext || shouldGoPrev) {
             isAnimatingRef.current = true;
@@ -130,6 +150,7 @@ export function useSwipeNavigation({
           }).start();
         },
         onPanResponderTerminate: () => {
+          startPointRef.current = null;
           Animated.spring(swipeX, {
             toValue: 0,
             speed: 24,

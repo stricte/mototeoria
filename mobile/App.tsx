@@ -818,7 +818,7 @@ function MotoTeoriaApp() {
         suggestedTopics={suggestedTopics}
       />
 
-      <View style={styles.swipeContainer} {...swipePanHandlers}>
+      <View collapsable={false} style={styles.swipeContainer} {...swipePanHandlers}>
         <ScrollView
           ref={scrollRef}
           style={styles.scroll}
