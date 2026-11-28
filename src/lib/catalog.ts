@@ -32,6 +32,10 @@ export async function fetchSearchMeta(): Promise<Record<string, QuestionSearchMe
   }
 }
 
+export const DEFAULT_WEB_MEDIA_BASE_URL = "https://mototeoria-media.softica.pl";
+
 export function resolveMediaUrl(mediaPath: string | null): string | null {
-  return resolveMediaUrlWithBase(mediaPath, import.meta.env.VITE_MEDIA_BASE_URL);
+  const configured = import.meta.env.VITE_MEDIA_BASE_URL?.trim();
+  const baseUrl = configured || (import.meta.env.PROD ? DEFAULT_WEB_MEDIA_BASE_URL : "");
+  return resolveMediaUrlWithBase(mediaPath, baseUrl);
 }

@@ -2,8 +2,9 @@ import { formatQuestionPath, resolveMediaUrlWithBase } from "../../../shared/cat
 
 export const APP_DISPLAY_NAME = "MotoTeoria";
 export const APP_PACKAGE_ID = "pl.softica.mototeoria";
-export const DEFAULT_MEDIA_BASE_URL = "https://mototeoria.softica.pl";
-export const PRIVACY_POLICY_URL = "https://mototeoria.softica.pl/polityka-prywatnosci";
+export const WEB_APP_BASE_URL = "https://mototeoria.softica.pl";
+export const DEFAULT_MEDIA_BASE_URL = "https://mototeoria-media.softica.pl";
+export const PRIVACY_POLICY_URL = `${WEB_APP_BASE_URL}/polityka-prywatnosci`;
 export const OFFICIAL_SOURCE_URL = "https://www.gov.pl/web/infrastruktura/prawo-jazdy";
 
 export function getMediaBaseUrl(): string {
@@ -16,6 +17,5 @@ export function resolveMobileMediaUrl(mediaPath: string | null): string | null {
 }
 
 export function buildQuestionShareUrl(questionId: string): string {
-  const base = getMediaBaseUrl().replace(/\/+$/, "");
-  return `${base}${formatQuestionPath(questionId)}`;
+  return `${WEB_APP_BASE_URL}${formatQuestionPath(questionId)}`;
 }

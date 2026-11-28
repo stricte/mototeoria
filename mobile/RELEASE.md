@@ -3,7 +3,7 @@
 - **Nazwa aplikacji**: `MotoTeoria`
 - **Tytuł w Google Play**: `MotoTeoria: Prawo jazdy kat. A` (30 znaków)
 - **`applicationId`**: `pl.softica.mototeoria`
-- **Domena mediów**: `https://mototeoria.softica.pl`
+- **Domena mediów (R2 CDN)**: `https://mototeoria-media.softica.pl`
 - **Polityka prywatności**: `https://mototeoria.softica.pl/polityka-prywatnosci`
 - **Oficjalne źródło pytań**: `https://www.gov.pl/web/infrastruktura/prawo-jazdy`
 
