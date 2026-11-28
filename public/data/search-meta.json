@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "catalogVersion": "07.2026",
   "model": "gemini-3.5-flash-lite",
-  "updatedAt": "2026-11-27T21:01:51.248Z",
+  "updatedAt": "2026-11-28T11:14:33.984Z",
   "items": {
     "99": {
       "tags": [
@@ -14617,6 +14617,17 @@
       ],
       "signs": [],
       "summary": "Opakowanie sterylnego kompresu z gazy na tle apteczki pierwszej pomocy."
+    },
+    "7712": {
+      "tags": [
+        "omijanie",
+        "odstęp",
+        "pieszy",
+        "pojazd",
+        "droga"
+      ],
+      "signs": [],
+      "summary": "Kierujący omija stojący przy poboczu żółty samochód dostawczy oraz znajdującego się obok niego człowieka."
     },
     "7717": {
       "tags": [
