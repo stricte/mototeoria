@@ -1,5 +1,12 @@
 import { ArrowLeft, Compass, Link2, Search } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type TouchEvent,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { BottomNav } from "./components/BottomNav";
 import { Header } from "./components/Header";
 import { JumpSheet } from "./components/JumpSheet";
@@ -15,6 +22,7 @@ import {
   formatQuestionPath,
   getFilteredQuestions,
   parseQuestionIdFromPath,
+  resolveMediaUrl,
 } from "./lib/catalog";
 import {
   applyAnswerToProgress,
@@ -34,7 +42,12 @@ import {
   setNeedsExplanation,
   setNeedsReview,
 } from "./lib/db";
-import { buildSearchIndex, getSuggestedTopics, searchQuestions } from "./lib/search";
+import {
+  buildSearchIndex,
+  getSuggestedTopics,
+  type SearchIndex,
+  searchQuestions,
+} from "./lib/search";
 import type {
   FilterMode,
   ProgressExportV1,
@@ -81,12 +94,20 @@ export function App() {
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [storagePersisted, setStoragePersisted] = useState(false);
+  const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [isJumpOpen, setIsJumpOpen] = useState(false);
   const [isStatsOpen, setIsStatsOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const progressWriteChainRef = useRef<Promise<unknown>>(Promise.resolve());
   const progressOpSeqRef = useRef<Map<string, number>>(new Map());
   const sessionWriteChainRef = useRef<Promise<unknown>>(Promise.resolve());
+  const searchIndexRef = useRef<{
+    questions: Question[];
+    searchMeta: Record<string, QuestionSearchMeta>;
+    index: SearchIndex;
+  } | null>(null);
+  const prefetchedImagesRef = useRef<Set<string>>(new Set());
+  const touchStartRef = useRef<{ x: number; y: number; time: number } | null>(null);
 
   const searchQuery = session.searchQuery ?? "";
   const searchQuestionId = session.searchQuestionId ?? null;
@@ -102,10 +123,16 @@ export function App() {
   }, [toast]);
 
   const questionIndex = useMemo(() => buildQuestionIndex(questions), [questions]);
-  const searchIndex = useMemo(
-    () => buildSearchIndex(questions, searchMeta),
-    [questions, searchMeta]
-  );
+
+  const getOrBuildSearchIndex = useCallback((): SearchIndex => {
+    const cached = searchIndexRef.current;
+    if (cached && cached.questions === questions && cached.searchMeta === searchMeta) {
+      return cached.index;
+    }
+    const built = buildSearchIndex(questions, searchMeta);
+    searchIndexRef.current = { questions, searchMeta, index: built };
+    return built;
+  }, [questions, searchMeta]);
 
   // Initial load of catalog + optional search metadata + IndexedDB state
   useEffect(() => {
@@ -125,7 +152,6 @@ export function App() {
         if (cancelled) return;
 
         const index = buildQuestionIndex(catalog.questions);
-        const initialSearchIndex = buildSearchIndex(catalog.questions, loadedSearchMeta);
         setCatalogVersion(catalog.version);
         setQuestions(catalog.questions);
         setSearchMeta(loadedSearchMeta);
@@ -145,6 +171,12 @@ export function App() {
         const savedQuery = (loadedSession.searchQuery ?? "").trim();
         let resolvedActiveId = resolvedId;
         if (savedQuery) {
+          const initialSearchIndex = buildSearchIndex(catalog.questions, loadedSearchMeta);
+          searchIndexRef.current = {
+            questions: catalog.questions,
+            searchMeta: loadedSearchMeta,
+            index: initialSearchIndex,
+          };
           const baseList = getFilteredQuestions(
             catalog.questions,
             loadedSession.activeFilter,
@@ -200,6 +232,24 @@ export function App() {
     };
   }, []);
 
+  // Warm up search index quietly during browser idle time after initial render
+  useEffect(() => {
+    if (isLoading || questions.length === 0) return;
+    const cached = searchIndexRef.current;
+    if (cached && cached.questions === questions && cached.searchMeta === searchMeta) return;
+
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof win.requestIdleCallback === "function") {
+      const idleId = win.requestIdleCallback(() => getOrBuildSearchIndex(), { timeout: 1000 });
+      return () => win.cancelIdleCallback?.(idleId);
+    }
+    const timer = window.setTimeout(() => getOrBuildSearchIndex(), 250);
+    return () => window.clearTimeout(timer);
+  }, [getOrBuildSearchIndex, isLoading, questions, searchMeta]);
+
   // Handle browser back/forward navigation
   useEffect(() => {
     const onPopState = () => {
@@ -214,7 +264,8 @@ export function App() {
     return () => window.removeEventListener("popstate", onPopState);
   }, [questionIndex]);
 
-  const hasActiveSearch = searchQuery.trim().length > 0;
+  const trimmedSearch = searchQuery.trim();
+  const hasActiveSearch = trimmedSearch.length > 0;
 
   const baseFilteredQuestions = useMemo(() => {
     if (session.activeFilter !== "unanswered" || !pinnedUnansweredId) {
@@ -228,14 +279,16 @@ export function App() {
   }, [pinnedUnansweredId, progressMap, questions, session.activeFilter]);
 
   const filteredQuestions = useMemo(() => {
-    if (!hasActiveSearch) return baseFilteredQuestions;
-    return searchQuestions(baseFilteredQuestions, searchQuery, searchIndex).map((m) => m.question);
-  }, [baseFilteredQuestions, hasActiveSearch, searchIndex, searchQuery]);
+    if (!trimmedSearch) return baseFilteredQuestions;
+    return searchQuestions(baseFilteredQuestions, trimmedSearch, getOrBuildSearchIndex()).map(
+      (m) => m.question
+    );
+  }, [baseFilteredQuestions, getOrBuildSearchIndex, trimmedSearch]);
 
-  const suggestedTopics = useMemo(
-    () => getSuggestedTopics(baseFilteredQuestions, searchIndex),
-    [baseFilteredQuestions, searchIndex]
-  );
+  const suggestedTopics = useMemo(() => {
+    if (!isSearchOpen || hasActiveSearch) return [];
+    return getSuggestedTopics(baseFilteredQuestions, getOrBuildSearchIndex());
+  }, [baseFilteredQuestions, getOrBuildSearchIndex, hasActiveSearch, isSearchOpen]);
 
   const stats = useMemo(
     () => computeCatalogStats(questions, progressMap),
@@ -287,6 +340,21 @@ export function App() {
     if (!activeQuestion) return -1;
     return filteredQuestions.findIndex((q) => q.id === activeQuestion.id);
   }, [activeQuestion, filteredQuestions]);
+
+  // Prefetch nearby JPG images so moving to adjacent questions is instant on mobile networks
+  useEffect(() => {
+    if (isLoading || currentFilteredIdx < 0) return;
+    for (const offset of [1, 2, -1]) {
+      const candidate = filteredQuestions[currentFilteredIdx + offset];
+      if (!candidate?.media || candidate.media.toLowerCase().endsWith(".mp4")) continue;
+      const url = resolveMediaUrl(candidate.media);
+      if (!url || prefetchedImagesRef.current.has(url)) continue;
+      prefetchedImagesRef.current.add(url);
+      const img = new Image();
+      img.decoding = "async";
+      img.src = url;
+    }
+  }, [currentFilteredIdx, filteredQuestions, isLoading]);
 
   const pendingSessionRef = useRef<SessionState | null>(null);
   const isFlushingSessionRef = useRef(false);
@@ -652,6 +720,51 @@ export function App() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [handleNext, handlePrev, isJumpOpen, isStatsOpen]);
 
+  // Horizontal touch swipe navigation on mobile browsers (← Next / → Prev)
+  const handleMainTouchStart = useCallback(
+    (e: TouchEvent<HTMLElement>) => {
+      if (isJumpOpen || isStatsOpen || deepLinkQuestionId || e.touches.length !== 1) {
+        touchStartRef.current = null;
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      if (target?.closest("input, textarea, video")) {
+        touchStartRef.current = null;
+        return;
+      }
+      const touch = e.touches[0];
+      const edgeGuard = 28;
+      if (touch.clientX < edgeGuard || touch.clientX > window.innerWidth - edgeGuard) {
+        touchStartRef.current = null;
+        return;
+      }
+      touchStartRef.current = { x: touch.clientX, y: touch.clientY, time: Date.now() };
+    },
+    [deepLinkQuestionId, isJumpOpen, isStatsOpen]
+  );
+
+  const handleMainTouchEnd = useCallback(
+    (e: TouchEvent<HTMLElement>) => {
+      const start = touchStartRef.current;
+      touchStartRef.current = null;
+      if (!start || e.changedTouches.length !== 1) return;
+
+      const touch = e.changedTouches[0];
+      const dx = touch.clientX - start.x;
+      const dy = touch.clientY - start.y;
+      const dt = Date.now() - start.time;
+      const absDx = Math.abs(dx);
+      const absDy = Math.abs(dy);
+
+      if (absDx <= absDy * 1.6) return;
+      if (absDx > 60 || (absDx > 36 && dt < 280)) {
+        if (dx < 0) handleNext();
+        else handlePrev();
+      }
+    },
+    [handleNext, handlePrev]
+  );
+
   const handleShare = useCallback(async () => {
     if (!activeQuestion) return;
     const shareUrl = `${window.location.origin}${formatQuestionPath(activeQuestion.id)}`;
@@ -774,11 +887,17 @@ export function App() {
         onJumpToRecent={handleJumpToRecent}
         searchQuery={searchQuery}
         onSearchQueryChange={handleSearchQueryChange}
+        isSearchOpen={isSearchOpen}
+        onSearchOpenChange={setIsSearchOpen}
         searchMatchCount={filteredQuestions.length}
         suggestedTopics={suggestedTopics}
       />
 
-      <main className="mx-auto max-w-2xl space-y-3 px-3 pt-3 pb-24">
+      <main
+        className="mx-auto max-w-2xl space-y-3 px-3 pt-3 pb-24"
+        onTouchStart={handleMainTouchStart}
+        onTouchEnd={handleMainTouchEnd}
+      >
         {deepLinkMissingId && (
           <div className="rounded-xl border border-rose-500/30 bg-rose-950/30 px-3 py-2 text-xs text-rose-200">
             Pytanie o numerze #{deepLinkMissingId} nie istnieje w katalogu. Przywrócono Twoją
@@ -894,7 +1013,7 @@ export function App() {
         />
       )}
 
-      {activeQuestion && (
+      {isJumpOpen && activeQuestion && (
         <JumpSheet
           isOpen={isJumpOpen}
           onClose={() => setIsJumpOpen(false)}
@@ -902,7 +1021,7 @@ export function App() {
           activeSearchQuery={searchQuery}
           filteredQuestions={filteredQuestions}
           allQuestions={questions}
-          searchIndex={searchIndex}
+          searchIndex={getOrBuildSearchIndex()}
           currentQuestionId={activeQuestion.id}
           progressMap={progressMap}
           recentProgress={recentProgress}
@@ -915,17 +1034,19 @@ export function App() {
         />
       )}
 
-      <ProgressModal
-        isOpen={isStatsOpen}
-        onClose={() => setIsStatsOpen(false)}
-        stats={stats}
-        recentProgress={recentProgress}
-        storagePersisted={storagePersisted}
-        onExport={handleExport}
-        onParseImport={parseAndValidateExport}
-        onConfirmImport={handleConfirmImport}
-        onResetAll={handleResetAll}
-      />
+      {isStatsOpen && (
+        <ProgressModal
+          isOpen={isStatsOpen}
+          onClose={() => setIsStatsOpen(false)}
+          stats={stats}
+          recentProgress={recentProgress}
+          storagePersisted={storagePersisted}
+          onExport={handleExport}
+          onParseImport={parseAndValidateExport}
+          onConfirmImport={handleConfirmImport}
+          onResetAll={handleResetAll}
+        />
+      )}
 
       {toast && (
         <div className="pointer-events-none fixed inset-x-0 bottom-20 z-50 flex justify-center px-4">

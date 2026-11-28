@@ -1,5 +1,5 @@
 import { BarChart3, History, Search, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { FILTER_LABELS } from "../lib/catalog";
 import type { SuggestedTopic } from "../lib/search";
 import type { CatalogStats, FilterMode } from "../types";
@@ -13,6 +13,8 @@ interface HeaderProps {
   onJumpToRecent: () => void;
   searchQuery: string;
   onSearchQueryChange: (query: string) => void;
+  isSearchOpen: boolean;
+  onSearchOpenChange: (open: boolean) => void;
   searchMatchCount: number;
   suggestedTopics: SuggestedTopic[];
 }
@@ -52,10 +54,11 @@ export function Header({
   onJumpToRecent,
   searchQuery,
   onSearchQueryChange,
+  isSearchOpen,
+  onSearchOpenChange,
   searchMatchCount,
   suggestedTopics,
 }: HeaderProps) {
-  const [isSearchOpen, setIsSearchOpen] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
   const hasActiveSearch = searchQuery.trim().length > 0;
@@ -68,11 +71,7 @@ export function Header({
   }, [isSearchOpen]);
 
   const handleToggleSearch = () => {
-    if (isSearchOpen) {
-      setIsSearchOpen(false);
-    } else {
-      setIsSearchOpen(true);
-    }
+    onSearchOpenChange(!isSearchOpen);
   };
 
   const handleClearSearch = () => {
@@ -82,7 +81,7 @@ export function Header({
 
   const handleCloseSearch = () => {
     onSearchQueryChange("");
-    setIsSearchOpen(false);
+    onSearchOpenChange(false);
   };
 
   return (
@@ -225,7 +224,7 @@ export function Header({
               {isSearchOpen && !hasActiveSearch && (
                 <button
                   type="button"
-                  onClick={() => setIsSearchOpen(false)}
+                  onClick={() => onSearchOpenChange(false)}
                   className="min-h-[40px] shrink-0 rounded-xl border border-slate-800 bg-slate-900 px-3 text-xs font-medium text-slate-400 hover:bg-slate-800 hover:text-slate-200"
                 >
                   Zamknij

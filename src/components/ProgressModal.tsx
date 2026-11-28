@@ -264,6 +264,20 @@ export function ProgressModal({
               </div>
             )}
           </div>
+
+          <div className="flex items-center justify-between border-t border-slate-800 pt-3 text-[11px] text-slate-500">
+            <span>
+              MotoTeoria · By <strong className="font-semibold text-slate-400">Softica</strong>
+            </span>
+            <a
+              href="/polityka-prywatnosci"
+              target="_blank"
+              rel="noreferrer"
+              className="text-slate-400 underline decoration-slate-700 underline-offset-2 hover:text-slate-200"
+            >
+              Polityka prywatności
+            </a>
+          </div>
         </div>
       </div>
     </div>
