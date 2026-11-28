@@ -39,6 +39,8 @@ function VideoPlayerBox({
   const [surfaceKey, setSurfaceKey] = useState(0);
 
   const hasEndedRef = useRef(false);
+  const hasStartedPlaybackRef = useRef(false);
+  const isReplacingRef = useRef(true);
   const appStateRef = useRef<string>(AppState.currentState ?? "active");
 
   // Create player once and swap sources via replaceAsync to avoid UI-thread ExoPlayer teardown/recreation lag
@@ -48,6 +50,8 @@ function VideoPlayerBox({
 
   useEffect(() => {
     const statusSub = player.addListener("statusChange", (payload) => {
+      // Ignore transient IDLE/status events emitted while swapping out the previous source
+      if (isReplacingRef.current && payload.status === "idle") return;
       setStatus(payload.status);
       if (payload.status === "error") {
         setErrorMsg(payload.error?.message ?? "Nie udało się załadować filmu.");
@@ -58,14 +62,20 @@ function VideoPlayerBox({
     });
 
     const playingSub = player.addListener("playingChange", (payload) => {
+      if (isReplacingRef.current) return;
       setIsPlaying(payload.isPlaying);
       if (payload.isPlaying) {
+        hasStartedPlaybackRef.current = true;
         hasEndedRef.current = false;
         setHasEnded(false);
       }
     });
 
     const endSub = player.addListener("playToEnd", () => {
+      // ExoPlayer enters STATE_ENDED on empty initial prepare() and can emit a stale
+      // playToEnd while replaceAsync swaps sources — only mark ended if the user actually
+      // started playback of the current video.
+      if (isReplacingRef.current || !hasStartedPlaybackRef.current) return;
       setIsPlaying(false);
       hasEndedRef.current = true;
       setHasEnded(true);
@@ -80,10 +90,12 @@ function VideoPlayerBox({
 
   useEffect(() => {
     let cancelled = false;
+    isReplacingRef.current = true;
+    hasStartedPlaybackRef.current = false;
+    hasEndedRef.current = false;
     setStatus("loading");
     setErrorMsg(null);
     setIsPlaying(false);
-    hasEndedRef.current = false;
     setHasEnded(false);
 
     try {
@@ -94,8 +106,17 @@ function VideoPlayerBox({
 
     player
       .replaceAsync({ uri, useCaching: true })
+      .then(() => {
+        if (cancelled) return;
+        isReplacingRef.current = false;
+        // Re-sync status in case readyToPlay settled right as replaceAsync resolved
+        if (player.status === "readyToPlay") {
+          setStatus("readyToPlay");
+        }
+      })
       .catch((err: unknown) => {
         if (cancelled) return;
+        isReplacingRef.current = false;
         setStatus("error");
         setErrorMsg(
           err instanceof Error ? err.message : "Nie udało się załadować filmu."
@@ -121,8 +142,20 @@ function VideoPlayerBox({
         timer = setTimeout(() => {
           try {
             if (player.status === "error" || player.status === "idle") {
+              isReplacingRef.current = true;
+              hasStartedPlaybackRef.current = false;
+              hasEndedRef.current = false;
+              setHasEnded(false);
               setStatus("loading");
-              player.replaceAsync({ uri, useCaching: true }).catch(() => {});
+              player
+                .replaceAsync({ uri, useCaching: true })
+                .then(() => {
+                  isReplacingRef.current = false;
+                  if (player.status === "readyToPlay") setStatus("readyToPlay");
+                })
+                .catch(() => {
+                  isReplacingRef.current = false;
+                });
             } else if (hasEndedRef.current) {
               hasEndedRef.current = false;
               setHasEnded(false);
@@ -145,14 +178,17 @@ function VideoPlayerBox({
 
   const handleTogglePlay = () => {
     if (status === "loading" || status === "error") return;
+    isReplacingRef.current = false;
     try {
       if (isPlaying) {
         player.pause();
       } else if (hasEnded) {
+        hasStartedPlaybackRef.current = true;
         hasEndedRef.current = false;
         setHasEnded(false);
         player.replay();
       } else {
+        hasStartedPlaybackRef.current = true;
         player.play();
       }
     } catch {
@@ -161,7 +197,9 @@ function VideoPlayerBox({
   };
 
   const handleReplay = () => {
+    isReplacingRef.current = false;
     try {
+      hasStartedPlaybackRef.current = true;
       hasEndedRef.current = false;
       setHasEnded(false);
       player.replay();
