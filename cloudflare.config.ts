@@ -8,7 +8,7 @@ export default defineConfig({
     entrypoint,
     assets: {
       notFoundHandling: "single-page-application",
-      runWorkerFirst: ["/media/*"],
+      runWorkerFirst: ["/media/*", "/polityka-prywatnosci", "/polityka-prywatnosci/"],
     },
     env: {
       ASSETS: bindings.assets(),

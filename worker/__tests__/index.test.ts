@@ -67,5 +67,100 @@ describe("Worker /media/* Range responses", () => {
     expect(response.headers.get("Content-Length")).toBe("1024");
     expect(response.headers.get("Accept-Ranges")).toBe("bytes");
     expect(response.headers.get("Content-Type")).toBe("video/mp4");
+    expect(response.headers.get("Access-Control-Allow-Origin")).toBe("*");
+    expect(response.headers.get("Access-Control-Expose-Headers")).toContain("Content-Range");
+  });
+
+  it("handles OPTIONS CORS preflight for /media/* without touching R2", async () => {
+    const getMock = vi.fn();
+    const headMock = vi.fn();
+    const env = {
+      MEDIA_BUCKET: {
+        get: getMock,
+        head: headMock,
+      } as unknown as R2Bucket,
+      ASSETS: {
+        fetch: vi.fn(),
+      } as unknown as Fetcher,
+    } satisfies Env;
+
+    const request = new Request(
+      "https://mototeoria.softica.pl/media/6c42e4216527439c.mp4",
+      { method: "OPTIONS" }
+    );
+
+    const response = await worker.fetch(request, env);
+
+    expect(response.status).toBe(204);
+    expect(response.headers.get("Access-Control-Allow-Origin")).toBe("*");
+    expect(response.headers.get("Access-Control-Allow-Methods")).toBe("GET, HEAD, OPTIONS");
+    expect(response.headers.get("Access-Control-Allow-Headers")).toContain("Range");
+    expect(getMock).not.toHaveBeenCalled();
+    expect(headMock).not.toHaveBeenCalled();
+  });
+
+  it("includes CORS headers on 404 responses for invalid media keys", async () => {
+    const env = {
+      MEDIA_BUCKET: {} as unknown as R2Bucket,
+      ASSETS: { fetch: vi.fn() } as unknown as Fetcher,
+    } satisfies Env;
+
+    const response = await worker.fetch(
+      new Request("https://mototeoria.softica.pl/media/not-a-valid-key.txt"),
+      env
+    );
+
+    expect(response.status).toBe(404);
+    expect(response.headers.get("Access-Control-Allow-Origin")).toBe("*");
+  });
+});
+
+describe("Worker /polityka-prywatnosci", () => {
+  const createEnv = (): Env => ({
+    MEDIA_BUCKET: {} as unknown as R2Bucket,
+    ASSETS: { fetch: vi.fn() } as unknown as Fetcher,
+  });
+
+  it("serves Polish privacy policy HTML with required Google Play disclosures", async () => {
+    const env = createEnv();
+
+    for (const path of ["/polityka-prywatnosci", "/polityka-prywatnosci/"]) {
+      const response = await worker.fetch(
+        new Request(`https://mototeoria.softica.pl${path}`),
+        env
+      );
+
+      expect(response.status).toBe(200);
+      expect(response.headers.get("Content-Type")).toBe("text/html; charset=utf-8");
+      expect(response.headers.get("X-Content-Type-Options")).toBe("nosniff");
+
+      const html = await response.text();
+      expect(html).toContain("MotoTeoria");
+      expect(html).toContain("pl.softica.mototeoria");
+      expect(html).toContain("https://www.gov.pl/web/infrastruktura/prawo-jazdy");
+      expect(html).toContain("nieoficjalną aplikacją edukacyjną");
+      expect(html).toContain("Cloudflare");
+      expect(html).toContain("Android Vitals");
+    }
+
+    expect(env.ASSETS.fetch).not.toHaveBeenCalled();
+  });
+
+  it("supports HEAD and rejects POST on /polityka-prywatnosci", async () => {
+    const env = createEnv();
+
+    const headRes = await worker.fetch(
+      new Request("https://mototeoria.softica.pl/polityka-prywatnosci", { method: "HEAD" }),
+      env
+    );
+    expect(headRes.status).toBe(200);
+    expect(await headRes.text()).toBe("");
+
+    const postRes = await worker.fetch(
+      new Request("https://mototeoria.softica.pl/polityka-prywatnosci", { method: "POST" }),
+      env
+    );
+    expect(postRes.status).toBe(405);
+    expect(postRes.headers.get("Allow")).toBe("GET, HEAD");
   });
 });

@@ -1,4 +1,4 @@
-const CACHE_NAME = "prawo-jazdy-a-shell-v2";
+const CACHE_NAME = "prawo-jazdy-a-shell-v3";
 const PRECACHE_URLS = [
   "/",
   "/manifest.webmanifest",
@@ -35,8 +35,14 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
-  // Never intercept /media/* so HTTP Range video streaming works natively and 1.8 GB is never precached
-  if (url.pathname.startsWith("/media/")) return;
+  // Never intercept /media/* (native HTTP Range streaming) or /polityka-prywatnosci (server-rendered static legal page)
+  if (
+    url.pathname.startsWith("/media/") ||
+    url.pathname === "/polityka-prywatnosci" ||
+    url.pathname === "/polityka-prywatnosci/"
+  ) {
+    return;
+  }
 
   // Navigation requests: network first, fallback to cached shell "/" for SPA deep links (/pytanie/<id>)
   if (request.mode === "navigate") {
