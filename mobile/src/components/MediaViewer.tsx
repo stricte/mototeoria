@@ -1,7 +1,7 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { Image } from "expo-image";
 import { useVideoPlayer, VideoView } from "expo-video";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Animated,
@@ -22,17 +22,24 @@ interface MediaViewerProps {
   questionId: string;
 }
 
-function VideoPlayerBox({ uri, onRetry }: { uri: string; onRetry: () => void }) {
+function VideoPlayerBox({
+  uri,
+  retryCount,
+  onRetry,
+}: {
+  uri: string;
+  retryCount: number;
+  onRetry: () => void;
+}) {
   const [status, setStatus] = useState<"idle" | "loading" | "readyToPlay" | "error">("loading");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const player = useVideoPlayer(uri, (p) => {
+  // Create player once and swap sources via replaceAsync to avoid UI-thread ExoPlayer teardown/recreation lag
+  const player = useVideoPlayer(null, (p) => {
     p.loop = false;
   });
 
   useEffect(() => {
-    setStatus(player.status);
-    setErrorMsg(null);
     const sub = player.addListener("statusChange", (payload) => {
       setStatus(payload.status);
       if (payload.status === "error") {
@@ -45,6 +52,32 @@ function VideoPlayerBox({ uri, onRetry }: { uri: string; onRetry: () => void }) 
       sub.remove();
     };
   }, [player]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setStatus("loading");
+    setErrorMsg(null);
+
+    try {
+      player.pause();
+    } catch {
+      // Ignore pause errors before first source is loaded
+    }
+
+    player
+      .replaceAsync({ uri, useCaching: true })
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        setStatus("error");
+        setErrorMsg(
+          err instanceof Error ? err.message : "Nie udało się załadować filmu."
+        );
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [player, uri, retryCount]);
 
   const handleReplay = () => {
     try {
@@ -272,7 +305,10 @@ function ZoomableImageModal({
   );
 }
 
-export function MediaViewer({ mediaPath, questionId }: MediaViewerProps) {
+export const MediaViewer = memo(function MediaViewer({
+  mediaPath,
+  questionId,
+}: MediaViewerProps) {
   const [retryCount, setRetryCount] = useState(0);
   const [imageError, setImageError] = useState(false);
   const [imageLoading, setImageLoading] = useState(true);
@@ -300,8 +336,8 @@ export function MediaViewer({ mediaPath, questionId }: MediaViewerProps) {
   if (isVideo) {
     return (
       <VideoPlayerBox
-        key={`${questionId}-${mediaUrl}-${retryCount}`}
         uri={mediaUrl}
+        retryCount={retryCount}
         onRetry={() => setRetryCount((c) => c + 1)}
       />
     );
@@ -363,14 +399,16 @@ export function MediaViewer({ mediaPath, questionId }: MediaViewerProps) {
         </View>
       </Pressable>
 
-      <ZoomableImageModal
-        visible={isZoomOpen}
-        uri={mediaUrl}
-        onClose={() => setIsZoomOpen(false)}
-      />
+      {isZoomOpen ? (
+        <ZoomableImageModal
+          visible={isZoomOpen}
+          uri={mediaUrl}
+          onClose={() => setIsZoomOpen(false)}
+        />
+      ) : null}
     </>
   );
-}
+});
 
 const styles = StyleSheet.create({
   mediaFrame: {
