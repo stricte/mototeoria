@@ -11,6 +11,11 @@ on:
         options:
           - apk
           - aab
+      minify:
+        description: "Run R8 minify & shrinkResources on APK (always ON for Google Play AAB)"
+        type: boolean
+        required: false
+        default: false
       media_base_url:
         description: "Base URL for /media/* assets"
         type: string
@@ -30,6 +35,10 @@ jobs:
     env:
       EXPO_PUBLIC_MEDIA_BASE_URL: ${{ inputs.media_base_url || 'https://mototeoria.softica.pl' }}
       CI: "true"
+      CCACHE_DIR: /home/runner/.ccache
+      CCACHE_MAXSIZE: 1G
+      CCACHE_COMPRESS: "true"
+      CCACHE_SLOPPINESS: pch_defines,time_macros,include_file_mtime,include_file_ctime
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -50,6 +59,22 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Restore ccache for native C++ builds
+        uses: actions/cache@v4
+        with:
+          path: /home/runner/.ccache
+          key: ccache-android-${{ inputs.build_type }}-${{ hashFiles('mobile/package-lock.json') }}-${{ github.run_id }}
+          restore-keys: |
+            ccache-android-${{ inputs.build_type }}-${{ hashFiles('mobile/package-lock.json') }}-
+            ccache-android-${{ inputs.build_type }}-
+            ccache-android-
+
+      - name: Install ccache
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ccache
+          ccache --zero-stats
+
       - name: Install mobile dependencies
         working-directory: mobile
         run: npm ci
@@ -62,21 +87,64 @@ jobs:
         working-directory: mobile
         run: CI=1 npx expo prebuild --platform android --clean
 
+      - name: Configure Gradle build optimizations
+        working-directory: mobile
+        env:
+          BUILD_TYPE: ${{ inputs.build_type }}
+          ENABLE_MINIFY: ${{ inputs.minify }}
+        run: |
+          set_prop() {
+            local key="$1"
+            local val="$2"
+            local file="android/gradle.properties"
+            if grep -q "^${key}=" "$file"; then
+              sed -i "s|^${key}=.*|${key}=${val}|" "$file"
+            else
+              printf '\n%s=%s\n' "$key" "$val" >> "$file"
+            fi
+          }
+
+          # Enable Gradle Build Cache (persisted across runs by setup-gradle@v4)
+          set_prop "org.gradle.caching" "true"
+
+          # Use 6 GB heap on the 16 GB GitHub Actions runner to speed up R8/Kotlin/Dexing
+          set_prop "org.gradle.jvmargs" "-Xmx6144m -XX:MaxMetaspaceSize=1024m -XX:+HeapDumpOnOutOfMemoryError -XX:+UseParallelGC"
+
+          # Limit native C++ ABIs: arm64-v8a only for fast test APKs; arm64-v8a + armeabi-v7a for Play Store AAB (drops emulator x86/x86_64)
+          if [ "$BUILD_TYPE" = "aab" ]; then
+            set_prop "reactNativeArchitectures" "arm64-v8a,armeabi-v7a"
+          else
+            set_prop "reactNativeArchitectures" "arm64-v8a"
+          fi
+
+          # Always enforce R8 minify & shrinkResources on Play Store AAB; optional on test APK
+          if [ "$BUILD_TYPE" = "aab" ] || [ "$ENABLE_MINIFY" = "true" ]; then
+            set_prop "android.enableMinifyInReleaseBuilds" "true"
+            set_prop "android.enableShrinkResourcesInReleaseBuilds" "true"
+          else
+            set_prop "android.enableMinifyInReleaseBuilds" "false"
+            set_prop "android.enableShrinkResourcesInReleaseBuilds" "false"
+          fi
+
+          echo "Effective CI Gradle build properties:"
+          grep -E "^(org\.gradle\.|reactNativeArchitectures|android\.enable(Minify|Shrink))" android/gradle.properties
+
       - name: Configure upload keystore (if provided)
         id: keystore
         working-directory: mobile
         env:
+          BUILD_TYPE: ${{ inputs.build_type }}
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEYSTORE_ALIAS: ${{ secrets.ANDROID_KEYSTORE_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
             echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > android/app/mototeoria-upload.keystore
             echo "signed=true" >> "$GITHUB_OUTPUT"
           else
-            if [ "${{ inputs.build_type }}" = "aab" ]; then
-              echo "::error::Budowanie AAB do Google Play wymaga ustawienia sekretów: ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD."
+            if [ "$BUILD_TYPE" = "aab" ]; then
+              echo "::error::Budowanie AAB do Google Play wymaga ustawienia sekretów: ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEYSTORE_ALIAS, ANDROID_KEY_PASSWORD."
               exit 1
             fi
             echo "signed=false" >> "$GITHUB_OUTPUT"
@@ -86,18 +154,19 @@ jobs:
         if: inputs.build_type == 'apk'
         working-directory: mobile/android
         env:
+          KEYSTORE_SIGNED: ${{ steps.keystore.outputs.signed }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEYSTORE_ALIAS: ${{ secrets.ANDROID_KEYSTORE_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          if [ "${{ steps.keystore.outputs.signed }}" = "true" ]; then
-            ./gradlew assembleRelease --no-daemon \
+          if [ "$KEYSTORE_SIGNED" = "true" ]; then
+            ./gradlew assembleRelease --no-daemon --build-cache \
               -PMOTOTEORIA_UPLOAD_STORE_FILE=mototeoria-upload.keystore \
               -PMOTOTEORIA_UPLOAD_STORE_PASSWORD="$ANDROID_KEYSTORE_PASSWORD" \
-              -PMOTOTEORIA_UPLOAD_KEY_ALIAS="$ANDROID_KEY_ALIAS" \
+              -PMOTOTEORIA_UPLOAD_KEY_ALIAS="$ANDROID_KEYSTORE_ALIAS" \
               -PMOTOTEORIA_UPLOAD_KEY_PASSWORD="$ANDROID_KEY_PASSWORD"
           else
-            ./gradlew assembleRelease --no-daemon
+            ./gradlew assembleRelease --no-daemon --build-cache
           fi
 
       - name: Build Android App Bundle (AAB for Google Play)
@@ -105,14 +174,18 @@ jobs:
         working-directory: mobile/android
         env:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEYSTORE_ALIAS: ${{ secrets.ANDROID_KEYSTORE_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          ./gradlew bundleRelease --no-daemon \
+          ./gradlew bundleRelease --no-daemon --build-cache \
             -PMOTOTEORIA_UPLOAD_STORE_FILE=mototeoria-upload.keystore \
             -PMOTOTEORIA_UPLOAD_STORE_PASSWORD="$ANDROID_KEYSTORE_PASSWORD" \
-            -PMOTOTEORIA_UPLOAD_KEY_ALIAS="$ANDROID_KEY_ALIAS" \
+            -PMOTOTEORIA_UPLOAD_KEY_ALIAS="$ANDROID_KEYSTORE_ALIAS" \
             -PMOTOTEORIA_UPLOAD_KEY_PASSWORD="$ANDROID_KEY_PASSWORD"
+
+      - name: Show ccache statistics
+        if: always()
+        run: ccache --show-stats || true
 
       - name: Upload APK artifact
         if: inputs.build_type == 'apk'
