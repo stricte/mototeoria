@@ -5220,9 +5220,7 @@
     },
     "3123": {
       "tags": [
-        "policjant",
         "kierowanie ruchem",
-        "syndykat",
         "sygnały ręczne",
         "obowiązek",
         "zatrzymanie",
@@ -5234,7 +5232,6 @@
     },
     "3124": {
       "tags": [
-        "policjant",
         "kierowanie ruchem",
         "pieszy",
         "przejście dla pieszych",
@@ -5251,7 +5248,6 @@
     },
     "3125": {
       "tags": [
-        "policjant",
         "kierowanie ruchem",
         "pieszy",
         "przejście dla pieszych",
@@ -9159,7 +9155,6 @@
         "skrzyżowanie",
         "sygnalizacja świetlna",
         "zatrzymanie",
-        "policjant",
         "kierowanie ruchem",
         "roboty drogowe"
       ],
@@ -15017,7 +15012,6 @@
         "skręt w prawo",
         "przejście dla pieszych",
         "zatrzymanie",
-        "policja",
         "znaki poziome"
       ],
       "signs": [
@@ -16633,7 +16627,6 @@
     },
     "13161": {
       "tags": [
-        "policjant",
         "kierowanie ruchem",
         "przejście dla pieszych",
         "dziecko",
