@@ -1,141 +1,947 @@
-import { useEffect, useMemo, useState } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import Ionicons from "@expo/vector-icons/Ionicons";
+import * as Haptics from "expo-haptics";
 import { StatusBar } from "expo-status-bar";
+import { type ComponentRef, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  ActivityIndicator,
+  BackHandler,
+  Pressable,
+  ScrollView,
+  Share,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
-import { computeCatalogStats } from "../shared/catalog-core";
-import { buildSearchIndex } from "../shared/search";
-import type { QuestionProgress } from "../shared/types";
+import {
+  buildQuestionIndex,
+  computeCatalogStats,
+  FILTER_LABELS,
+  getFilteredQuestions,
+} from "../shared/catalog-core";
+import {
+  applyAnswerToProgress,
+  buildExportPayload,
+  clearAnswerFromProgress,
+  createDefaultSession,
+  getMostRecentlyAnswered,
+  parseAndValidateExport,
+} from "../shared/progress-core";
+import { buildSearchIndex, getSuggestedTopics, searchQuestions } from "../shared/search";
+import type {
+  FilterMode,
+  ProgressExportV1,
+  Question,
+  QuestionProgress,
+  SessionState,
+} from "../shared/types";
+import { BottomNav } from "./src/components/BottomNav";
+import { Header } from "./src/components/Header";
+import { JumpSheet } from "./src/components/JumpSheet";
+import { MediaViewer } from "./src/components/MediaViewer";
+import { ProgressModal } from "./src/components/ProgressModal";
+import { QuestionCard } from "./src/components/QuestionCard";
 import { loadBundledCatalog, loadBundledSearchMeta } from "./src/lib/catalog";
-import { APP_DISPLAY_NAME, APP_PACKAGE_ID, getMediaBaseUrl } from "./src/lib/config";
+import { buildQuestionShareUrl } from "./src/lib/config";
 import { mobileDb } from "./src/lib/sqlite-db";
+import { COLORS } from "./src/theme";
 
-export default function App() {
+function resolveResumeQuestionId(
+  questions: Question[],
+  questionIndex: Map<string, Question>,
+  session: SessionState,
+  progressMap: Map<string, QuestionProgress>
+): string | null {
+  const list = getFilteredQuestions(questions, session.activeFilter, progressMap);
+  if (session.currentQuestionId && list.some((q) => q.id === session.currentQuestionId)) {
+    return session.currentQuestionId;
+  }
+  const byFilter = session.lastByFilter[session.activeFilter];
+  if (byFilter && list.some((q) => q.id === byFilter)) {
+    return byFilter;
+  }
+  const recent = getMostRecentlyAnswered(progressMap);
+  if (recent && list.some((q) => q.id === recent.questionId)) {
+    return recent.questionId;
+  }
+  if (list.length > 0) return list[0].id;
+  if (session.currentQuestionId && questionIndex.has(session.currentQuestionId)) {
+    return session.currentQuestionId;
+  }
+  return questions[0]?.id ?? null;
+}
+
+function MotoTeoriaApp() {
   const catalog = useMemo(() => loadBundledCatalog(), []);
   const searchMeta = useMemo(() => loadBundledSearchMeta(), []);
+  const questions = catalog.questions;
+  const catalogVersion = catalog.version;
+
+  const questionIndex = useMemo(() => buildQuestionIndex(questions), [questions]);
   const searchIndex = useMemo(
-    () => buildSearchIndex(catalog.questions, searchMeta),
-    [catalog.questions, searchMeta]
+    () => buildSearchIndex(questions, searchMeta),
+    [questions, searchMeta]
   );
 
   const [progressMap, setProgressMap] = useState<Map<string, QuestionProgress>>(new Map());
-  const [dbReady, setDbReady] = useState(false);
-  const [dbError, setDbError] = useState<string | null>(null);
+  const [session, setSession] = useState<SessionState>(() => createDefaultSession());
+  const [pinnedUnansweredId, setPinnedUnansweredId] = useState<string | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [isJumpOpen, setIsJumpOpen] = useState(false);
+  const [isStatsOpen, setIsStatsOpen] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
 
-  useEffect(() => {
-    let active = true;
-    mobileDb
-      .getAllProgress()
-      .then((loaded) => {
-        if (!active) return;
-        setProgressMap(loaded);
-        setDbReady(true);
-      })
-      .catch((err: unknown) => {
-        if (!active) return;
-        setDbError(err instanceof Error ? err.message : "Błąd inicjalizacji SQLite");
-      });
+  const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
+  const progressWriteChainRef = useRef<Promise<unknown>>(Promise.resolve());
+  const progressOpSeqRef = useRef<Map<string, number>>(new Map());
+  const pendingSessionRef = useRef<SessionState | null>(null);
+  const sessionFlushingRef = useRef(false);
 
-    return () => {
-      active = false;
-    };
+  const searchQuery = session.searchQuery ?? "";
+  const searchQuestionId = session.searchQuestionId ?? null;
+
+  const showToast = useCallback((message: string) => {
+    setToast(message);
   }, []);
 
-  const stats = useMemo(
-    () => computeCatalogStats(catalog.questions, progressMap),
-    [catalog.questions, progressMap]
+  useEffect(() => {
+    if (!toast) return;
+    const timer = setTimeout(() => setToast(null), 2600);
+    return () => clearTimeout(timer);
+  }, [toast]);
+
+  // Initial load from SQLite
+  useEffect(() => {
+    let cancelled = false;
+
+    async function init() {
+      try {
+        const [loadedProgress, loadedSession] = await Promise.all([
+          mobileDb.getAllProgress(),
+          mobileDb.getSession(),
+        ]);
+
+        if (cancelled) return;
+
+        setProgressMap(loadedProgress);
+
+        const resolvedId = resolveResumeQuestionId(
+          questions,
+          questionIndex,
+          loadedSession,
+          loadedProgress
+        );
+
+        setSession({
+          ...loadedSession,
+          currentQuestionId: loadedSession.currentQuestionId ?? resolvedId,
+          searchQuery: loadedSession.searchQuery ?? "",
+          searchQuestionId: loadedSession.searchQuestionId ?? null,
+        });
+        setIsLoading(false);
+      } catch (err) {
+        if (cancelled) return;
+        setLoadError(
+          err instanceof Error ? err.message : "Nie udało się uruchomić lokalnej bazy danych."
+        );
+        setIsLoading(false);
+      }
+    }
+
+    init();
+    return () => {
+      cancelled = true;
+      pendingSessionRef.current = null;
+    };
+  }, [questionIndex, questions]);
+
+  // Coalesced session writer (matches web architecture)
+  const persistSession = useCallback((nextSession: SessionState) => {
+    setSession(nextSession);
+    pendingSessionRef.current = nextSession;
+    if (sessionFlushingRef.current) return;
+    sessionFlushingRef.current = true;
+
+    (async () => {
+      try {
+        while (pendingSessionRef.current) {
+          const toWrite = pendingSessionRef.current;
+          pendingSessionRef.current = null;
+          await mobileDb.saveSession(toWrite);
+        }
+      } catch {
+        // Keep in-memory session even if a background write fails
+      } finally {
+        sessionFlushingRef.current = false;
+      }
+    })();
+  }, []);
+
+  const baseFilteredQuestions = useMemo(() => {
+    const base = getFilteredQuestions(questions, session.activeFilter, progressMap);
+    if (
+      session.activeFilter === "unanswered" &&
+      pinnedUnansweredId &&
+      !base.some((q) => q.id === pinnedUnansweredId)
+    ) {
+      const pinned = questionIndex.get(pinnedUnansweredId);
+      if (pinned) {
+        const fullIdx = questions.findIndex((q) => q.id === pinnedUnansweredId);
+        const result = [...base];
+        const insertAt = result.findIndex(
+          (q) => questions.findIndex((orig) => orig.id === q.id) > fullIdx
+        );
+        if (insertAt === -1) result.push(pinned);
+        else result.splice(insertAt, 0, pinned);
+        return result;
+      }
+    }
+    return base;
+  }, [pinnedUnansweredId, progressMap, questionIndex, questions, session.activeFilter]);
+
+  const trimmedSearch = searchQuery.trim();
+
+  const filteredQuestions = useMemo(() => {
+    if (!trimmedSearch) return baseFilteredQuestions;
+    return searchQuestions(baseFilteredQuestions, trimmedSearch, searchIndex).map(
+      (m) => m.question
+    );
+  }, [baseFilteredQuestions, searchIndex, trimmedSearch]);
+
+  const suggestedTopics = useMemo(
+    () => getSuggestedTopics(baseFilteredQuestions, searchIndex),
+    [baseFilteredQuestions, searchIndex]
   );
 
-  return (
-    <SafeAreaProvider>
-      <SafeAreaView style={styles.container}>
-        <StatusBar style="light" />
-        <View style={styles.card}>
-          <Text style={styles.badge}>KAT. A · {catalog.version}</Text>
-          <Text style={styles.title}>{APP_DISPLAY_NAME}</Text>
-          <Text style={styles.subtitle}>{APP_PACKAGE_ID}</Text>
+  const stats = useMemo(
+    () => computeCatalogStats(questions, progressMap),
+    [questions, progressMap]
+  );
 
-          <View style={styles.row}>
-            <Text style={styles.label}>Pytania w bazie:</Text>
-            <Text style={styles.value}>{stats.total}</Text>
-          </View>
-          <View style={styles.row}>
-            <Text style={styles.label}>Indeks wyszukiwania:</Text>
-            <Text style={styles.value}>{searchIndex.metaCount}</Text>
-          </View>
-          <View style={styles.row}>
-            <Text style={styles.label}>SQLite (zapisane odpowiedzi):</Text>
-            <Text style={styles.value}>
-              {dbError ? `Błąd: ${dbError}` : dbReady ? `${stats.answered}` : "Ładowanie..."}
+  const recentProgress = useMemo(
+    () => getMostRecentlyAnswered(progressMap),
+    [progressMap]
+  );
+
+  const activeSessionIndex = useMemo(() => {
+    if (filteredQuestions.length === 0) return -1;
+    const preferredId = trimmedSearch ? searchQuestionId : session.currentQuestionId;
+    if (preferredId) {
+      const idx = filteredQuestions.findIndex((q) => q.id === preferredId);
+      if (idx !== -1) return idx;
+    }
+    if (!trimmedSearch) {
+      const lastForFilter = session.lastByFilter[session.activeFilter];
+      if (lastForFilter) {
+        const idx = filteredQuestions.findIndex((q) => q.id === lastForFilter);
+        if (idx !== -1) return idx;
+      }
+    }
+    return 0;
+  }, [
+    filteredQuestions,
+    searchQuestionId,
+    session.activeFilter,
+    session.currentQuestionId,
+    session.lastByFilter,
+    trimmedSearch,
+  ]);
+
+  const activeQuestion: Question | null =
+    activeSessionIndex >= 0 ? (filteredQuestions[activeSessionIndex] ?? null) : null;
+
+  const activeProgress = activeQuestion ? progressMap.get(activeQuestion.id) : undefined;
+  const activeSearchMeta = activeQuestion ? searchMeta[activeQuestion.id] : undefined;
+
+  const scrollToTop = useCallback(() => {
+    scrollRef.current?.scrollTo({ y: 0, animated: false });
+  }, []);
+
+  // Android hardware Back button: clear active search instead of immediately exiting
+  useEffect(() => {
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      if (isJumpOpen) {
+        setIsJumpOpen(false);
+        return true;
+      }
+      if (isStatsOpen) {
+        setIsStatsOpen(false);
+        return true;
+      }
+      if (trimmedSearch.length > 0) {
+        setPinnedUnansweredId(null);
+        persistSession({
+          ...session,
+          searchQuery: "",
+          searchQuestionId: null,
+          updatedAt: Date.now(),
+        });
+        return true;
+      }
+      return false;
+    });
+    return () => sub.remove();
+  }, [isJumpOpen, isStatsOpen, persistSession, session, trimmedSearch.length]);
+
+  const navigateToQuestion = useCallback(
+    (questionId: string, nextFilter?: FilterMode) => {
+      setPinnedUnansweredId(null);
+      const filterToUse = nextFilter ?? session.activeFilter;
+      const now = Date.now();
+      const switchingFilter = nextFilter !== undefined && nextFilter !== session.activeFilter;
+
+      if (trimmedSearch && !switchingFilter) {
+        persistSession({
+          ...session,
+          searchQuestionId: questionId,
+          updatedAt: now,
+        });
+      } else {
+        persistSession({
+          ...session,
+          activeFilter: filterToUse,
+          currentQuestionId: questionId,
+          lastByFilter: {
+            ...session.lastByFilter,
+            [filterToUse]: questionId,
+          },
+          searchQuery: switchingFilter ? "" : (session.searchQuery ?? ""),
+          searchQuestionId: switchingFilter ? null : (session.searchQuestionId ?? null),
+          updatedAt: now,
+        });
+      }
+      scrollToTop();
+    },
+    [persistSession, scrollToTop, session, trimmedSearch]
+  );
+
+  const handleSelectFilter = useCallback(
+    (nextFilter: FilterMode) => {
+      setPinnedUnansweredId(null);
+      const nextBaseList = getFilteredQuestions(questions, nextFilter, progressMap);
+      const savedForFilter = session.lastByFilter[nextFilter];
+      const nextId =
+        savedForFilter && nextBaseList.some((q) => q.id === savedForFilter)
+          ? savedForFilter
+          : (nextBaseList[0]?.id ?? null);
+
+      const nextSearchMatches = trimmedSearch
+        ? searchQuestions(nextBaseList, trimmedSearch, searchIndex)
+        : [];
+      const nextSearchId = trimmedSearch
+        ? (searchQuestionId && nextSearchMatches.some((m) => m.question.id === searchQuestionId)
+            ? searchQuestionId
+            : (nextSearchMatches[0]?.question.id ?? null))
+        : null;
+
+      persistSession({
+        ...session,
+        activeFilter: nextFilter,
+        currentQuestionId: nextId,
+        lastByFilter: nextId
+          ? { ...session.lastByFilter, [nextFilter]: nextId }
+          : session.lastByFilter,
+        searchQuestionId: nextSearchId,
+        updatedAt: Date.now(),
+      });
+      scrollToTop();
+    },
+    [
+      persistSession,
+      progressMap,
+      questions,
+      scrollToTop,
+      searchIndex,
+      searchQuestionId,
+      session,
+      trimmedSearch,
+    ]
+  );
+
+  const handleSearchQueryChange = useCallback(
+    (nextQuery: string) => {
+      setPinnedUnansweredId(null);
+      const cleaned = nextQuery.trim();
+      let nextSearchId: string | null = null;
+      if (cleaned) {
+        const matches = searchQuestions(baseFilteredQuestions, cleaned, searchIndex);
+        nextSearchId =
+          searchQuestionId && matches.some((m) => m.question.id === searchQuestionId)
+            ? searchQuestionId
+            : (matches[0]?.question.id ?? null);
+      }
+
+      persistSession({
+        ...session,
+        searchQuery: nextQuery,
+        searchQuestionId: nextSearchId,
+        updatedAt: Date.now(),
+      });
+      scrollToTop();
+    },
+    [baseFilteredQuestions, persistSession, scrollToTop, searchIndex, searchQuestionId, session]
+  );
+
+  const handlePrev = useCallback(() => {
+    if (activeSessionIndex > 0) {
+      const prev = filteredQuestions[activeSessionIndex - 1];
+      if (prev) navigateToQuestion(prev.id);
+    }
+  }, [activeSessionIndex, filteredQuestions, navigateToQuestion]);
+
+  const handleNext = useCallback(() => {
+    if (activeSessionIndex >= 0 && activeSessionIndex < filteredQuestions.length - 1) {
+      const next = filteredQuestions[activeSessionIndex + 1];
+      if (next) navigateToQuestion(next.id);
+    }
+  }, [activeSessionIndex, filteredQuestions, navigateToQuestion]);
+
+  const handleJumpToFilteredIndex = useCallback(
+    (index: number) => {
+      const target = filteredQuestions[index];
+      if (target) {
+        navigateToQuestion(target.id);
+      }
+    },
+    [filteredQuestions, navigateToQuestion]
+  );
+
+  const handleJumpToQuestionId = useCallback(
+    (questionId: string) => {
+      if (!questionIndex.has(questionId)) return;
+      const inCurrent = filteredQuestions.some((q) => q.id === questionId);
+      if (inCurrent) {
+        navigateToQuestion(questionId);
+      } else {
+        navigateToQuestion(questionId, "all");
+        showToast(`Przełączono na „Wszystkie” — pytanie #${questionId}`);
+      }
+    },
+    [filteredQuestions, navigateToQuestion, questionIndex, showToast]
+  );
+
+  const handleSelectAnswer = useCallback(
+    (choiceKey: string) => {
+      if (!activeQuestion) return;
+      const qId = activeQuestion.id;
+      const isCorrect = choiceKey === activeQuestion.answer;
+      const now = Date.now();
+
+      Haptics.notificationAsync(
+        isCorrect
+          ? Haptics.NotificationFeedbackType.Success
+          : Haptics.NotificationFeedbackType.Error
+      ).catch(() => {});
+
+      if (session.activeFilter === "unanswered") {
+        setPinnedUnansweredId(qId);
+      }
+
+      const seq = (progressOpSeqRef.current.get(qId) ?? 0) + 1;
+      progressOpSeqRef.current.set(qId, seq);
+
+      setProgressMap((prev) => {
+        const next = new Map(prev);
+        next.set(qId, applyAnswerToProgress(prev.get(qId), qId, choiceKey, isCorrect, now));
+        return next;
+      });
+
+      progressWriteChainRef.current = progressWriteChainRef.current
+        .catch(() => {})
+        .then(() => mobileDb.recordAnswer(qId, choiceKey, isCorrect, now))
+        .then((updated) => {
+          if (progressOpSeqRef.current.get(qId) !== seq) return;
+          setProgressMap((prev) => {
+            const next = new Map(prev);
+            next.set(qId, updated);
+            return next;
+          });
+        })
+        .catch(() => {
+          showToast("Nie udało się zapisać odpowiedzi w bazie SQLite.");
+        });
+
+      if (!isCorrect) {
+        showToast("Dodano do zakładki „Do powtórki”");
+      }
+    },
+    [activeQuestion, session.activeFilter, showToast]
+  );
+
+  const handleRetryAnswer = useCallback(() => {
+    if (!activeQuestion) return;
+    const qId = activeQuestion.id;
+    const now = Date.now();
+
+    Haptics.selectionAsync().catch(() => {});
+
+    const seq = (progressOpSeqRef.current.get(qId) ?? 0) + 1;
+    progressOpSeqRef.current.set(qId, seq);
+
+    setProgressMap((prev) => {
+      const next = new Map(prev);
+      next.set(qId, clearAnswerFromProgress(prev.get(qId), qId, now));
+      return next;
+    });
+
+    progressWriteChainRef.current = progressWriteChainRef.current
+      .catch(() => {})
+      .then(() => mobileDb.clearAnswer(qId, now))
+      .then((updated) => {
+        if (progressOpSeqRef.current.get(qId) !== seq) return;
+        setProgressMap((prev) => {
+          const next = new Map(prev);
+          next.set(qId, updated);
+          return next;
+        });
+      })
+      .catch(() => {
+        showToast("Nie udało się zresetować odpowiedzi.");
+      });
+  }, [activeQuestion, showToast]);
+
+  const handleToggleReview = useCallback(
+    (nextNeedsReview: boolean) => {
+      if (!activeQuestion) return;
+      const qId = activeQuestion.id;
+      const now = Date.now();
+
+      Haptics.selectionAsync().catch(() => {});
+
+      const seq = (progressOpSeqRef.current.get(qId) ?? 0) + 1;
+      progressOpSeqRef.current.set(qId, seq);
+
+      setProgressMap((prev) => {
+        const next = new Map(prev);
+        const existing = prev.get(qId);
+        next.set(qId, {
+          questionId: qId,
+          lastAnswer: existing?.lastAnswer ?? null,
+          isCorrect: existing?.isCorrect ?? null,
+          answeredAt: existing?.answeredAt ?? null,
+          firstAnsweredAt: existing?.firstAnsweredAt ?? null,
+          attempts: existing?.attempts ?? 0,
+          wrongCount: existing?.wrongCount ?? 0,
+          needsReview: nextNeedsReview,
+          needsExplanation: existing?.needsExplanation ?? false,
+          updatedAt: now,
+        });
+        return next;
+      });
+
+      progressWriteChainRef.current = progressWriteChainRef.current
+        .catch(() => {})
+        .then(() => mobileDb.setNeedsReview(qId, nextNeedsReview, now))
+        .then((updated) => {
+          if (progressOpSeqRef.current.get(qId) !== seq) return;
+          setProgressMap((prev) => {
+            const next = new Map(prev);
+            next.set(qId, updated);
+            return next;
+          });
+        })
+        .catch(() => {
+          showToast("Nie udało się zapisać flagi powtórki.");
+        });
+
+      showToast(nextNeedsReview ? "Dodano do powtórek" : "Usunięto z powtórek");
+    },
+    [activeQuestion, showToast]
+  );
+
+  const handleToggleExplanation = useCallback(
+    (nextNeedsExplanation: boolean) => {
+      if (!activeQuestion) return;
+      const qId = activeQuestion.id;
+      const now = Date.now();
+
+      Haptics.selectionAsync().catch(() => {});
+
+      const seq = (progressOpSeqRef.current.get(qId) ?? 0) + 1;
+      progressOpSeqRef.current.set(qId, seq);
+
+      setProgressMap((prev) => {
+        const next = new Map(prev);
+        const existing = prev.get(qId);
+        next.set(qId, {
+          questionId: qId,
+          lastAnswer: existing?.lastAnswer ?? null,
+          isCorrect: existing?.isCorrect ?? null,
+          answeredAt: existing?.answeredAt ?? null,
+          firstAnsweredAt: existing?.firstAnsweredAt ?? null,
+          attempts: existing?.attempts ?? 0,
+          wrongCount: existing?.wrongCount ?? 0,
+          needsReview: existing?.needsReview ?? false,
+          needsExplanation: nextNeedsExplanation,
+          updatedAt: now,
+        });
+        return next;
+      });
+
+      progressWriteChainRef.current = progressWriteChainRef.current
+        .catch(() => {})
+        .then(() => mobileDb.setNeedsExplanation(qId, nextNeedsExplanation, now))
+        .then((updated) => {
+          if (progressOpSeqRef.current.get(qId) !== seq) return;
+          setProgressMap((prev) => {
+            const next = new Map(prev);
+            next.set(qId, updated);
+            return next;
+          });
+        })
+        .catch(() => {
+          showToast("Nie udało się zapisać flagi wyjaśnienia.");
+        });
+
+      showToast(
+        nextNeedsExplanation ? "Oznaczono „Do wyjaśnienia”" : "Usunięto z „Do wyjaśnienia”"
+      );
+    },
+    [activeQuestion, showToast]
+  );
+
+  const handleShare = useCallback(async () => {
+    if (!activeQuestion) return;
+    const shareUrl = buildQuestionShareUrl(activeQuestion.id);
+    try {
+      await Share.share({
+        title: `MotoTeoria — pytanie #${activeQuestion.id}`,
+        message: `Pytanie #${activeQuestion.id} (kat. A): ${activeQuestion.text}\n${shareUrl}`,
+        url: shareUrl,
+      });
+    } catch {
+      // User dismissed share sheet
+    }
+  }, [activeQuestion]);
+
+  const handleBuildExportJson = useCallback(() => {
+    const payload = buildExportPayload(session, progressMap, catalogVersion);
+    const dateStamp = new Date().toISOString().slice(0, 10);
+    return {
+      filename: `mototeoria-postep-${dateStamp}.json`,
+      json: JSON.stringify(payload, null, 2),
+    };
+  }, [catalogVersion, progressMap, session]);
+
+  const handleConfirmImport = useCallback(
+    async (payload: ProgressExportV1, mode: "replace" | "merge") => {
+      setPinnedUnansweredId(null);
+      pendingSessionRef.current = null;
+      const result = await mobileDb.importProgressPayload(payload, mode);
+      setProgressMap(result.progressMap);
+      const resolvedId = resolveResumeQuestionId(
+        questions,
+        questionIndex,
+        result.session,
+        result.progressMap
+      );
+      setSession({
+        ...result.session,
+        currentQuestionId: result.session.currentQuestionId ?? resolvedId,
+      });
+    },
+    [questionIndex, questions]
+  );
+
+  const handleResetAll = useCallback(async () => {
+    setPinnedUnansweredId(null);
+    pendingSessionRef.current = null;
+    await mobileDb.clearAllProgress();
+    const freshSession = createDefaultSession();
+    freshSession.currentQuestionId = questions[0]?.id ?? null;
+    setProgressMap(new Map());
+    setSession(freshSession);
+  }, [questions]);
+
+  const recentResumeQuestionId =
+    recentProgress &&
+    activeQuestion &&
+    recentProgress.questionId !== activeQuestion.id &&
+    questionIndex.has(recentProgress.questionId)
+      ? recentProgress.questionId
+      : null;
+
+  if (isLoading) {
+    return (
+      <SafeAreaView style={styles.centeredScreen}>
+        <StatusBar style="light" />
+        <ActivityIndicator size="large" color={COLORS.amberLight} />
+        <Text style={styles.loadingText}>Wczytywanie MotoTeoria...</Text>
+      </SafeAreaView>
+    );
+  }
+
+  if (loadError) {
+    return (
+      <SafeAreaView style={styles.centeredScreen}>
+        <StatusBar style="light" />
+        <Ionicons name="alert-circle-outline" size={36} color={COLORS.roseLight} />
+        <Text style={styles.errorTitle}>Błąd uruchamiania</Text>
+        <Text style={styles.errorBody}>{loadError}</Text>
+      </SafeAreaView>
+    );
+  }
+
+  return (
+    <SafeAreaView style={styles.root} edges={["top", "left", "right"]}>
+      <StatusBar style="light" />
+
+      <Header
+        activeFilter={session.activeFilter}
+        stats={stats}
+        onSelectFilter={handleSelectFilter}
+        onOpenStats={() => setIsStatsOpen(true)}
+        recentResumeQuestionId={recentResumeQuestionId}
+        onJumpToRecent={() => {
+          if (recentResumeQuestionId) handleJumpToQuestionId(recentResumeQuestionId);
+        }}
+        searchQuery={searchQuery}
+        onSearchQueryChange={handleSearchQueryChange}
+        searchMatchCount={filteredQuestions.length}
+        suggestedTopics={suggestedTopics}
+      />
+
+      <ScrollView
+        ref={scrollRef}
+        style={styles.scroll}
+        contentContainerStyle={styles.scrollContent}
+        keyboardShouldPersistTaps="handled"
+      >
+        {activeQuestion ? (
+          <>
+            <MediaViewer
+              mediaPath={activeQuestion.media}
+              questionId={activeQuestion.id}
+            />
+            <QuestionCard
+              question={activeQuestion}
+              progress={activeProgress}
+              searchMeta={activeSearchMeta}
+              onSelectAnswer={handleSelectAnswer}
+              onRetryAnswer={handleRetryAnswer}
+              onToggleReview={handleToggleReview}
+              onToggleExplanation={handleToggleExplanation}
+              onShare={handleShare}
+              onSelectTag={handleSearchQueryChange}
+            />
+          </>
+        ) : (
+          <View style={styles.emptyState}>
+            <Ionicons
+              name={trimmedSearch ? "search-outline" : "compass-outline"}
+              size={34}
+              color={COLORS.textDim}
+            />
+            <Text style={styles.emptyTitle}>
+              {trimmedSearch
+                ? `Brak wyników dla „${trimmedSearch}”`
+                : `Brak pytań w zakładce „${FILTER_LABELS[session.activeFilter]}”`}
             </Text>
+            <Text style={styles.emptySub}>
+              {trimmedSearch
+                ? "Spróbuj innego słowa kluczowego, kodu znaku (np. B-20) lub wyczyść filtr."
+                : session.activeFilter === "unanswered"
+                  ? "Świetna robota! Odpowiedziałeś na wszystkie pytania w tym widoku."
+                  : "Oznacz pytania podczas nauki, aby pojawiły się w tej zakładce."}
+            </Text>
+
+            <View style={styles.emptyActions}>
+              {trimmedSearch ? (
+                <Pressable
+                  onPress={() => handleSearchQueryChange("")}
+                  style={({ pressed }) => [styles.primaryBtn, pressed && styles.pressed]}
+                >
+                  <Text style={styles.primaryBtnText}>Wyczyść wyszukiwanie</Text>
+                </Pressable>
+              ) : null}
+
+              {session.activeFilter !== "all" ? (
+                <Pressable
+                  onPress={() => handleSelectFilter("all")}
+                  style={({ pressed }) => [styles.secondaryBtn, pressed && styles.pressed]}
+                >
+                  <Text style={styles.secondaryBtnText}>Pokaż wszystkie</Text>
+                </Pressable>
+              ) : null}
+            </View>
           </View>
-          <View style={styles.row}>
-            <Text style={styles.label}>Serwer mediów:</Text>
-            <Text style={styles.valueSmall}>{getMediaBaseUrl()}</Text>
+        )}
+      </ScrollView>
+
+      {activeQuestion && (
+        <BottomNav
+          currentPosition={activeSessionIndex + 1}
+          totalInFilter={filteredQuestions.length}
+          questionId={activeQuestion.id}
+          hasPrev={activeSessionIndex > 0}
+          hasNext={activeSessionIndex < filteredQuestions.length - 1}
+          onPrev={handlePrev}
+          onNext={handleNext}
+          onOpenJump={() => setIsJumpOpen(true)}
+        />
+      )}
+
+      {toast ? (
+        <View style={styles.toastWrap} pointerEvents="none">
+          <View style={styles.toastPill}>
+            <Text style={styles.toastText}>{toast}</Text>
           </View>
         </View>
-      </SafeAreaView>
+      ) : null}
+
+      <JumpSheet
+        isOpen={isJumpOpen}
+        onClose={() => setIsJumpOpen(false)}
+        activeFilter={session.activeFilter}
+        activeSearchQuery={searchQuery}
+        filteredQuestions={filteredQuestions}
+        allQuestions={questions}
+        searchIndex={searchIndex}
+        currentQuestionId={activeQuestion?.id ?? ""}
+        progressMap={progressMap}
+        recentProgress={recentProgress}
+        onJumpToFilteredIndex={handleJumpToFilteredIndex}
+        onJumpToQuestionId={handleJumpToQuestionId}
+        onApplySessionSearch={handleSearchQueryChange}
+      />
+
+      <ProgressModal
+        isOpen={isStatsOpen}
+        onClose={() => setIsStatsOpen(false)}
+        catalogVersion={catalogVersion}
+        stats={stats}
+        recentProgress={recentProgress}
+        onBuildExportJson={handleBuildExportJson}
+        onParseImport={parseAndValidateExport}
+        onConfirmImport={handleConfirmImport}
+        onResetAll={handleResetAll}
+      />
+    </SafeAreaView>
+  );
+}
+
+export default function App() {
+  return (
+    <SafeAreaProvider>
+      <MotoTeoriaApp />
     </SafeAreaProvider>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
+  root: {
     flex: 1,
-    backgroundColor: "#020617",
+    backgroundColor: COLORS.bg,
+  },
+  centeredScreen: {
+    flex: 1,
+    backgroundColor: COLORS.bg,
     alignItems: "center",
     justifyContent: "center",
-    padding: 20,
+    padding: 24,
+    gap: 12,
   },
-  card: {
-    width: "100%",
-    maxWidth: 420,
-    backgroundColor: "#0f172a",
+  loadingText: {
+    color: COLORS.textSecondary,
+    fontSize: 14,
+  },
+  errorTitle: {
+    color: COLORS.roseText,
+    fontSize: 17,
+    fontWeight: "700",
+  },
+  errorBody: {
+    color: COLORS.textMuted,
+    fontSize: 13,
+    textAlign: "center",
+  },
+  scroll: {
+    flex: 1,
+  },
+  scrollContent: {
+    padding: 12,
+    gap: 12,
+    paddingBottom: 24,
+  },
+  emptyState: {
+    marginTop: 28,
     borderRadius: 16,
     borderWidth: 1,
-    borderColor: "#1e293b",
-    padding: 20,
+    borderColor: COLORS.border,
+    backgroundColor: COLORS.surface,
+    padding: 24,
+    alignItems: "center",
     gap: 10,
   },
-  badge: {
-    alignSelf: "flex-start",
-    color: "#fbbf24",
-    backgroundColor: "rgba(245, 158, 11, 0.14)",
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 999,
-    fontSize: 12,
+  emptyTitle: {
+    color: COLORS.text,
+    fontSize: 16,
     fontWeight: "700",
+    textAlign: "center",
   },
-  title: {
-    color: "#f8fafc",
-    fontSize: 24,
-    fontWeight: "700",
-  },
-  subtitle: {
-    color: "#94a3b8",
+  emptySub: {
+    color: COLORS.textMuted,
     fontSize: 13,
-    marginBottom: 8,
+    textAlign: "center",
+    lineHeight: 19,
   },
-  row: {
+  emptyActions: {
     flexDirection: "row",
-    justifyContent: "space-between",
+    flexWrap: "wrap",
+    justifyContent: "center",
+    gap: 8,
+    marginTop: 6,
+  },
+  primaryBtn: {
+    minHeight: 42,
+    paddingHorizontal: 16,
+    borderRadius: 10,
+    backgroundColor: COLORS.amber,
     alignItems: "center",
-    paddingVertical: 6,
-    borderTopWidth: 1,
-    borderTopColor: "#1e293b",
+    justifyContent: "center",
   },
-  label: {
-    color: "#cbd5e1",
-    fontSize: 14,
+  primaryBtnText: {
+    color: COLORS.bg,
+    fontSize: 13,
+    fontWeight: "700",
   },
-  value: {
-    color: "#f8fafc",
-    fontSize: 14,
+  secondaryBtn: {
+    minHeight: 42,
+    paddingHorizontal: 16,
+    borderRadius: 10,
+    backgroundColor: COLORS.elevated,
+    borderWidth: 1,
+    borderColor: COLORS.borderStrong,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  secondaryBtnText: {
+    color: COLORS.text,
+    fontSize: 13,
     fontWeight: "600",
   },
-  valueSmall: {
-    color: "#fbbf24",
+  toastWrap: {
+    position: "absolute",
+    left: 16,
+    right: 16,
+    bottom: 86,
+    alignItems: "center",
+  },
+  toastPill: {
+    backgroundColor: "rgba(15, 23, 42, 0.96)",
+    borderWidth: 1,
+    borderColor: COLORS.borderStrong,
+    borderRadius: 999,
+    paddingHorizontal: 16,
+    paddingVertical: 9,
+  },
+  toastText: {
+    color: COLORS.text,
     fontSize: 12,
-    fontWeight: "500",
+    fontWeight: "600",
+  },
+  pressed: {
+    opacity: 0.78,
   },
 });
