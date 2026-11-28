@@ -709,12 +709,60 @@ const CURATED_TOPICS: readonly { label: string; query: string }[] = [
   { label: "Znaki zakazu", query: "znaki zakazu" },
 ];
 
+interface PrecomputedTopic {
+  label: string;
+  query: string;
+  matchIds: Set<string>;
+}
+
+const topicMatchCache = new WeakMap<SearchIndex, PrecomputedTopic[]>();
+
+function getPrecomputedTopics(index: SearchIndex): PrecomputedTopic[] {
+  const cached = topicMatchCache.get(index);
+  if (cached) return cached;
+
+  const allIndexedQuestions: Question[] = [];
+  for (const entry of index.byId.values()) {
+    allIndexedQuestions.push(entry.question);
+  }
+
+  const computed: PrecomputedTopic[] = CURATED_TOPICS.map((topic) => {
+    const matches = searchQuestions(allIndexedQuestions, topic.query, index);
+    return {
+      label: topic.label,
+      query: topic.query,
+      matchIds: new Set(matches.map((m) => m.question.id)),
+    };
+  });
+
+  topicMatchCache.set(index, computed);
+  return computed;
+}
+
 export function getSuggestedTopics(
   questions: Question[],
   index: SearchIndex
 ): SuggestedTopic[] {
-  return CURATED_TOPICS.map((topic) => ({
-    ...topic,
-    count: searchQuestions(questions, topic.query, index).length,
-  })).filter((topic) => topic.count > 0);
+  const topics = getPrecomputedTopics(index);
+  const counts = new Int32Array(topics.length);
+
+  for (const q of questions) {
+    for (let i = 0; i < topics.length; i++) {
+      if (topics[i].matchIds.has(q.id)) {
+        counts[i]++;
+      }
+    }
+  }
+
+  const result: SuggestedTopic[] = [];
+  for (let i = 0; i < topics.length; i++) {
+    if (counts[i] > 0) {
+      result.push({
+        label: topics[i].label,
+        query: topics[i].query,
+        count: counts[i],
+      });
+    }
+  }
+  return result;
 }

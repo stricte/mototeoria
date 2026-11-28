@@ -80,6 +80,13 @@ function MotoTeoriaApp() {
   const catalogVersion = catalog.version;
 
   const questionIndex = useMemo(() => buildQuestionIndex(questions), [questions]);
+  const questionOrderIndex = useMemo(() => {
+    const map = new Map<string, number>();
+    for (let i = 0; i < questions.length; i++) {
+      map.set(questions[i].id, i);
+    }
+    return map;
+  }, [questions]);
   const searchIndex = useMemo(
     () => buildSearchIndex(questions, searchMeta),
     [questions, searchMeta]
@@ -91,6 +98,7 @@ function MotoTeoriaApp() {
   const [isLoading, setIsLoading] = useState(true);
   const [splashVisible, setSplashVisible] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [isJumpOpen, setIsJumpOpen] = useState(false);
   const [isStatsOpen, setIsStatsOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
@@ -205,10 +213,10 @@ function MotoTeoriaApp() {
     ) {
       const pinned = questionIndex.get(pinnedUnansweredId);
       if (pinned) {
-        const fullIdx = questions.findIndex((q) => q.id === pinnedUnansweredId);
+        const fullIdx = questionOrderIndex.get(pinnedUnansweredId) ?? Number.MAX_SAFE_INTEGER;
         const result = [...base];
         const insertAt = result.findIndex(
-          (q) => questions.findIndex((orig) => orig.id === q.id) > fullIdx
+          (q) => (questionOrderIndex.get(q.id) ?? Number.MAX_SAFE_INTEGER) > fullIdx
         );
         if (insertAt === -1) result.push(pinned);
         else result.splice(insertAt, 0, pinned);
@@ -216,7 +224,14 @@ function MotoTeoriaApp() {
       }
     }
     return base;
-  }, [pinnedUnansweredId, progressMap, questionIndex, questions, session.activeFilter]);
+  }, [
+    pinnedUnansweredId,
+    progressMap,
+    questionIndex,
+    questionOrderIndex,
+    questions,
+    session.activeFilter,
+  ]);
 
   const trimmedSearch = searchQuery.trim();
 
@@ -227,10 +242,11 @@ function MotoTeoriaApp() {
     );
   }, [baseFilteredQuestions, searchIndex, trimmedSearch]);
 
-  const suggestedTopics = useMemo(
-    () => getSuggestedTopics(baseFilteredQuestions, searchIndex),
-    [baseFilteredQuestions, searchIndex]
-  );
+  // Compute suggested topic chips lazily only when search panel is open and query is empty
+  const suggestedTopics = useMemo(() => {
+    if (!isSearchOpen || trimmedSearch.length > 0) return [];
+    return getSuggestedTopics(baseFilteredQuestions, searchIndex);
+  }, [baseFilteredQuestions, isSearchOpen, searchIndex, trimmedSearch.length]);
 
   const stats = useMemo(
     () => computeCatalogStats(questions, progressMap),
@@ -276,7 +292,7 @@ function MotoTeoriaApp() {
     scrollRef.current?.scrollTo({ y: 0, animated: false });
   }, []);
 
-  // Android hardware Back button: clear active search instead of immediately exiting
+  // Android hardware Back button: close modals / clear active search instead of immediately exiting
   useEffect(() => {
     const sub = BackHandler.addEventListener("hardwareBackPress", () => {
       if (isJumpOpen) {
@@ -289,6 +305,7 @@ function MotoTeoriaApp() {
       }
       if (trimmedSearch.length > 0) {
         setPinnedUnansweredId(null);
+        setIsSearchOpen(false);
         persistSession({
           ...session,
           searchQuery: "",
@@ -297,10 +314,14 @@ function MotoTeoriaApp() {
         });
         return true;
       }
+      if (isSearchOpen) {
+        setIsSearchOpen(false);
+        return true;
+      }
       return false;
     });
     return () => sub.remove();
-  }, [isJumpOpen, isStatsOpen, persistSession, session, trimmedSearch.length]);
+  }, [isJumpOpen, isSearchOpen, isStatsOpen, persistSession, session, trimmedSearch.length]);
 
   const navigateToQuestion = useCallback(
     (questionId: string, nextFilter?: FilterMode) => {
@@ -336,6 +357,7 @@ function MotoTeoriaApp() {
 
   const handleSelectFilter = useCallback(
     (nextFilter: FilterMode) => {
+      if (nextFilter === session.activeFilter) return;
       setPinnedUnansweredId(null);
       const nextBaseList = getFilteredQuestions(questions, nextFilter, progressMap);
       const savedForFilter = session.lastByFilter[nextFilter];
@@ -742,6 +764,8 @@ function MotoTeoriaApp() {
         }}
         searchQuery={searchQuery}
         onSearchQueryChange={handleSearchQueryChange}
+        isSearchOpen={isSearchOpen}
+        onSearchOpenChange={setIsSearchOpen}
         searchMatchCount={filteredQuestions.length}
         suggestedTopics={suggestedTopics}
       />
@@ -834,33 +858,37 @@ function MotoTeoriaApp() {
         </View>
       ) : null}
 
-      <JumpSheet
-        isOpen={isJumpOpen}
-        onClose={() => setIsJumpOpen(false)}
-        activeFilter={session.activeFilter}
-        activeSearchQuery={searchQuery}
-        filteredQuestions={filteredQuestions}
-        allQuestions={questions}
-        searchIndex={searchIndex}
-        currentQuestionId={activeQuestion?.id ?? ""}
-        progressMap={progressMap}
-        recentProgress={recentProgress}
-        onJumpToFilteredIndex={handleJumpToFilteredIndex}
-        onJumpToQuestionId={handleJumpToQuestionId}
-        onApplySessionSearch={handleSearchQueryChange}
-      />
+      {isJumpOpen ? (
+        <JumpSheet
+          isOpen={isJumpOpen}
+          onClose={() => setIsJumpOpen(false)}
+          activeFilter={session.activeFilter}
+          activeSearchQuery={searchQuery}
+          filteredQuestions={filteredQuestions}
+          allQuestions={questions}
+          searchIndex={searchIndex}
+          currentQuestionId={activeQuestion?.id ?? ""}
+          progressMap={progressMap}
+          recentProgress={recentProgress}
+          onJumpToFilteredIndex={handleJumpToFilteredIndex}
+          onJumpToQuestionId={handleJumpToQuestionId}
+          onApplySessionSearch={handleSearchQueryChange}
+        />
+      ) : null}
 
-      <ProgressModal
-        isOpen={isStatsOpen}
-        onClose={() => setIsStatsOpen(false)}
-        catalogVersion={catalogVersion}
-        stats={stats}
-        recentProgress={recentProgress}
-        onBuildExportJson={handleBuildExportJson}
-        onParseImport={parseAndValidateExport}
-        onConfirmImport={handleConfirmImport}
-        onResetAll={handleResetAll}
-      />
+      {isStatsOpen ? (
+        <ProgressModal
+          isOpen={isStatsOpen}
+          onClose={() => setIsStatsOpen(false)}
+          catalogVersion={catalogVersion}
+          stats={stats}
+          recentProgress={recentProgress}
+          onBuildExportJson={handleBuildExportJson}
+          onParseImport={parseAndValidateExport}
+          onConfirmImport={handleConfirmImport}
+          onResetAll={handleResetAll}
+        />
+      ) : null}
 
       {splashVisible ? (
         <Animated.View

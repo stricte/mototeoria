@@ -189,24 +189,6 @@ export function QuestionCard({
 
       <View style={styles.actionsBar}>
         <Pressable
-          onPress={() => onToggleReview(!needsReview)}
-          style={({ pressed }) => [
-            styles.flagBtn,
-            needsReview && styles.flagBtnReviewActive,
-            pressed && styles.pressed,
-          ]}
-        >
-          <Ionicons
-            name={needsReview ? "bookmark" : "bookmark-outline"}
-            size={15}
-            color={needsReview ? COLORS.roseLight : COLORS.textSecondary}
-          />
-          <Text style={[styles.flagBtnText, needsReview && styles.flagBtnTextReview]}>
-            {needsReview ? "W powtórkach" : "Do powtórki"}
-          </Text>
-        </Pressable>
-
-        <Pressable
           onPress={() => onToggleExplanation(!needsExplanation)}
           style={({ pressed }) => [
             styles.flagBtn,
@@ -221,8 +203,30 @@ export function QuestionCard({
           />
           <Text
             style={[styles.flagBtnText, needsExplanation && styles.flagBtnTextExplanation]}
+            numberOfLines={1}
           >
-            Do wyjaśnienia
+            {needsExplanation ? "Do wyjaśnienia ✓" : "Do wyjaśnienia"}
+          </Text>
+        </Pressable>
+
+        <Pressable
+          onPress={() => onToggleReview(!needsReview)}
+          style={({ pressed }) => [
+            styles.flagBtn,
+            needsReview && styles.flagBtnReviewActive,
+            pressed && styles.pressed,
+          ]}
+        >
+          <Ionicons
+            name={needsReview ? "bookmark" : "bookmark-outline"}
+            size={15}
+            color={needsReview ? COLORS.roseLight : COLORS.textSecondary}
+          />
+          <Text
+            style={[styles.flagBtnText, needsReview && styles.flagBtnTextReview]}
+            numberOfLines={1}
+          >
+            {needsReview ? "Oznacz jako opanowane" : "Dodaj do powtórek"}
           </Text>
         </Pressable>
 

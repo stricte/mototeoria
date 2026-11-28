@@ -1,5 +1,5 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
-import { type ComponentRef, useEffect, useRef, useState } from "react";
+import { type ComponentRef, useEffect, useRef } from "react";
 import {
   Pressable,
   ScrollView,
@@ -23,6 +23,8 @@ interface HeaderProps {
   onJumpToRecent: () => void;
   searchQuery: string;
   onSearchQueryChange: (query: string) => void;
+  isSearchOpen: boolean;
+  onSearchOpenChange: (open: boolean) => void;
   searchMatchCount: number;
   suggestedTopics: SuggestedTopic[];
 }
@@ -62,10 +64,11 @@ export function Header({
   onJumpToRecent,
   searchQuery,
   onSearchQueryChange,
+  isSearchOpen,
+  onSearchOpenChange,
   searchMatchCount,
   suggestedTopics,
 }: HeaderProps) {
-  const [isSearchOpen, setIsSearchOpen] = useState(false);
   const inputRef = useRef<ComponentRef<typeof TextInput>>(null);
 
   const hasActiveSearch = searchQuery.trim().length > 0;
@@ -81,7 +84,7 @@ export function Header({
   }, [isSearchOpen]);
 
   const handleToggleSearch = () => {
-    setIsSearchOpen((prev) => !prev);
+    onSearchOpenChange(!isSearchOpen);
   };
 
   const handleClearSearch = () => {
@@ -91,7 +94,7 @@ export function Header({
 
   const handleCloseSearch = () => {
     onSearchQueryChange("");
-    setIsSearchOpen(false);
+    onSearchOpenChange(false);
   };
 
   return (
