@@ -4,7 +4,9 @@ import { StatusBar } from "expo-status-bar";
 import { type ComponentRef, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  Animated,
   BackHandler,
+  Image,
   Pressable,
   ScrollView,
   Share,
@@ -87,16 +89,32 @@ function MotoTeoriaApp() {
   const [session, setSession] = useState<SessionState>(() => createDefaultSession());
   const [pinnedUnansweredId, setPinnedUnansweredId] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [splashVisible, setSplashVisible] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [isJumpOpen, setIsJumpOpen] = useState(false);
   const [isStatsOpen, setIsStatsOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
+  const splashOpacity = useRef(new Animated.Value(1)).current;
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const progressWriteChainRef = useRef<Promise<unknown>>(Promise.resolve());
   const progressOpSeqRef = useRef<Map<string, number>>(new Map());
   const pendingSessionRef = useRef<SessionState | null>(null);
   const sessionFlushingRef = useRef(false);
+
+  useEffect(() => {
+    if (isLoading || loadError) return;
+    const timer = setTimeout(() => {
+      Animated.timing(splashOpacity, {
+        toValue: 0,
+        duration: 280,
+        useNativeDriver: true,
+      }).start(({ finished }) => {
+        if (finished) setSplashVisible(false);
+      });
+    }, 550);
+    return () => clearTimeout(timer);
+  }, [isLoading, loadError, splashOpacity]);
 
   const searchQuery = session.searchQuery ?? "";
   const searchQuestionId = session.searchQuestionId ?? null;
@@ -662,13 +680,39 @@ function MotoTeoriaApp() {
       ? recentProgress.questionId
       : null;
 
+  const renderSplashContent = (showSpinner: boolean) => (
+    <SafeAreaView style={styles.splashSafeArea}>
+      <View style={styles.splashCenter}>
+        <Image
+          source={require("./assets/splash-icon.png")}
+          style={styles.splashLogo}
+          resizeMode="contain"
+        />
+        <Text style={styles.splashTitle}>MotoTeoria</Text>
+        <Text style={styles.splashSubtitle}>Prawo jazdy kat. A</Text>
+        {showSpinner ? (
+          <ActivityIndicator
+            size="small"
+            color={COLORS.amberLight}
+            style={styles.splashSpinner}
+          />
+        ) : null}
+      </View>
+
+      <View style={styles.splashFooter}>
+        <Text style={styles.splashBrand}>
+          By <Text style={styles.splashBrandStrong}>Softica</Text>
+        </Text>
+      </View>
+    </SafeAreaView>
+  );
+
   if (isLoading) {
     return (
-      <SafeAreaView style={styles.centeredScreen}>
+      <View style={styles.splashOverlay}>
         <StatusBar style="light" />
-        <ActivityIndicator size="large" color={COLORS.amberLight} />
-        <Text style={styles.loadingText}>Wczytywanie MotoTeoria...</Text>
-      </SafeAreaView>
+        {renderSplashContent(true)}
+      </View>
     );
   }
 
@@ -817,6 +861,15 @@ function MotoTeoriaApp() {
         onConfirmImport={handleConfirmImport}
         onResetAll={handleResetAll}
       />
+
+      {splashVisible ? (
+        <Animated.View
+          pointerEvents="none"
+          style={[styles.splashOverlay, { opacity: splashOpacity }]}
+        >
+          {renderSplashContent(false)}
+        </Animated.View>
+      ) : null}
     </SafeAreaView>
   );
 }
@@ -834,6 +887,63 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: COLORS.bg,
   },
+  splashOverlay: {
+    position: "absolute",
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    backgroundColor: COLORS.bg,
+    zIndex: 50,
+  },
+  splashSafeArea: {
+    flex: 1,
+    backgroundColor: COLORS.bg,
+    justifyContent: "space-between",
+    alignItems: "center",
+    paddingHorizontal: 24,
+    paddingBottom: 28,
+  },
+  splashCenter: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+  },
+  splashLogo: {
+    width: 136,
+    height: 136,
+    marginBottom: 4,
+  },
+  splashTitle: {
+    color: COLORS.text,
+    fontSize: 28,
+    fontWeight: "800",
+    letterSpacing: -0.3,
+  },
+  splashSubtitle: {
+    color: COLORS.amberLight,
+    fontSize: 14,
+    fontWeight: "600",
+    letterSpacing: 0.3,
+  },
+  splashSpinner: {
+    marginTop: 18,
+  },
+  splashFooter: {
+    alignItems: "center",
+    paddingVertical: 8,
+  },
+  splashBrand: {
+    color: COLORS.textDim,
+    fontSize: 13,
+    fontWeight: "500",
+    letterSpacing: 0.6,
+  },
+  splashBrandStrong: {
+    color: COLORS.textSecondary,
+    fontWeight: "700",
+  },
   centeredScreen: {
     flex: 1,
     backgroundColor: COLORS.bg,
@@ -841,10 +951,6 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     padding: 24,
     gap: 12,
-  },
-  loadingText: {
-    color: COLORS.textSecondary,
-    fontSize: 14,
   },
   errorTitle: {
     color: COLORS.roseText,
