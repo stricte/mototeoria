@@ -142,4 +142,29 @@ describe("IndexedDB progress & session persistence", () => {
     expect(persisted?.isCorrect).toBeNull();
     expect(persisted?.needsReview).toBe(true);
   });
+
+  it("persists and round-trips activeFilter, searchQuery, and searchQuestionId in IndexedDB and export", async () => {
+    await saveSession({
+      key: "session",
+      activeFilter: "unanswered",
+      currentQuestionId: "99",
+      lastByFilter: { all: "99", unanswered: "201" },
+      searchQuery: "policjant",
+      searchQuestionId: "202",
+      updatedAt: 5000,
+    });
+
+    const restored = await getSession();
+    expect(restored.activeFilter).toBe("unanswered");
+    expect(restored.searchQuery).toBe("policjant");
+    expect(restored.searchQuestionId).toBe("202");
+
+    const exportedJson = JSON.stringify(
+      buildExportPayload(restored, new Map(), "07.2026", 6000)
+    );
+    const parsed = parseAndValidateExport(exportedJson);
+    expect(parsed.session.activeFilter).toBe("unanswered");
+    expect(parsed.session.searchQuery).toBe("policjant");
+    expect(parsed.session.searchQuestionId).toBe("202");
+  });
 });

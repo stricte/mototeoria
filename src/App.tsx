@@ -73,8 +73,6 @@ export function App() {
   const [catalogVersion, setCatalogVersion] = useState("07.2026");
   const [questions, setQuestions] = useState<Question[]>([]);
   const [searchMeta, setSearchMeta] = useState<Record<string, QuestionSearchMeta>>({});
-  const [searchQuery, setSearchQuery] = useState("");
-  const [searchQuestionId, setSearchQuestionId] = useState<string | null>(null);
   const [pinnedUnansweredId, setPinnedUnansweredId] = useState<string | null>(null);
   const [progressMap, setProgressMap] = useState<Map<string, QuestionProgress>>(new Map());
   const [session, setSession] = useState<SessionState>(() => createDefaultSession());
@@ -88,6 +86,10 @@ export function App() {
   const [toast, setToast] = useState<string | null>(null);
   const progressWriteChainRef = useRef<Promise<unknown>>(Promise.resolve());
   const progressOpSeqRef = useRef<Map<string, number>>(new Map());
+  const sessionWriteChainRef = useRef<Promise<unknown>>(Promise.resolve());
+
+  const searchQuery = session.searchQuery ?? "";
+  const searchQuestionId = session.searchQuestionId ?? null;
 
   const showToast = useCallback((message: string) => {
     setToast(message);
@@ -123,6 +125,7 @@ export function App() {
         if (cancelled) return;
 
         const index = buildQuestionIndex(catalog.questions);
+        const initialSearchIndex = buildSearchIndex(catalog.questions, loadedSearchMeta);
         setCatalogVersion(catalog.version);
         setQuestions(catalog.questions);
         setSearchMeta(loadedSearchMeta);
@@ -139,24 +142,48 @@ export function App() {
           loadedProgress
         );
 
+        const savedQuery = (loadedSession.searchQuery ?? "").trim();
+        let resolvedActiveId = resolvedId;
+        if (savedQuery) {
+          const baseList = getFilteredQuestions(
+            catalog.questions,
+            loadedSession.activeFilter,
+            loadedProgress
+          );
+          const searchMatches = searchQuestions(baseList, savedQuery, initialSearchIndex);
+          const savedSearchId = loadedSession.searchQuestionId;
+          resolvedActiveId =
+            (savedSearchId && searchMatches.some((m) => m.question.id === savedSearchId)
+              ? savedSearchId
+              : searchMatches[0]?.question.id) ?? null;
+        }
+
         const initialSession: SessionState = {
           ...loadedSession,
           currentQuestionId: loadedSession.currentQuestionId ?? resolvedId,
+          searchQuery: loadedSession.searchQuery ?? "",
+          searchQuestionId: loadedSession.searchQuestionId ?? null,
         };
         setSession(initialSession);
 
+        const hasSavedSession = Boolean(
+          loadedSession.currentQuestionId || savedQuery || loadedSession.activeFilter !== "all"
+        );
+
         if (urlQuestionId) {
           if (index.has(urlQuestionId)) {
-            // Deep-link viewing mode: preserve saved session without overwriting it
-            setDeepLinkQuestionId(urlQuestionId);
+            if (!(hasSavedSession && urlQuestionId === resolvedActiveId)) {
+              // Deep-link viewing mode: preserve saved session without overwriting it
+              setDeepLinkQuestionId(urlQuestionId);
+            }
           } else {
             setDeepLinkMissingId(urlQuestionId);
-            if (resolvedId) {
-              window.history.replaceState(null, "", formatQuestionPath(resolvedId));
+            if (resolvedActiveId) {
+              window.history.replaceState(null, "", formatQuestionPath(resolvedActiveId));
             }
           }
-        } else if (resolvedId) {
-          window.history.replaceState(null, "", formatQuestionPath(resolvedId));
+        } else if (resolvedActiveId) {
+          window.history.replaceState(null, "", formatQuestionPath(resolvedActiveId));
         }
 
         setIsLoading(false);
@@ -261,20 +288,56 @@ export function App() {
     return filteredQuestions.findIndex((q) => q.id === activeQuestion.id);
   }, [activeQuestion, filteredQuestions]);
 
+  const pendingSessionRef = useRef<SessionState | null>(null);
+  const isFlushingSessionRef = useRef(false);
+
   const persistSession = useCallback((next: SessionState) => {
     setSession(next);
-    saveSession(next).catch(() => {});
+    pendingSessionRef.current = next;
+    if (isFlushingSessionRef.current) return;
+
+    isFlushingSessionRef.current = true;
+    const flush = (async () => {
+      try {
+        while (pendingSessionRef.current) {
+          const toSave = pendingSessionRef.current;
+          pendingSessionRef.current = null;
+          await saveSession(toSave);
+        }
+      } catch {
+        // Ignore transient IndexedDB persistence errors
+      } finally {
+        isFlushingSessionRef.current = false;
+      }
+    })();
+    sessionWriteChainRef.current = flush;
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      pendingSessionRef.current = null;
+    };
   }, []);
 
   const navigateInSession = useCallback(
-    (targetQuestionId: string, targetFilter?: FilterMode) => {
+    (
+      targetQuestionId: string,
+      targetFilter?: FilterMode,
+      options?: { clearSearch?: boolean }
+    ) => {
       setPinnedUnansweredId(null);
 
       // When browsing keyword search results without switching filter tab, preserve normal session position
-      if (hasActiveSearch && targetFilter === undefined) {
+      if (hasActiveSearch && targetFilter === undefined && !options?.clearSearch) {
+        const nextSession: SessionState = {
+          ...session,
+          key: "session",
+          searchQuestionId: targetQuestionId,
+          updatedAt: Date.now(),
+        };
         setDeepLinkQuestionId(null);
         setDeepLinkMissingId(null);
-        setSearchQuestionId(targetQuestionId);
+        persistSession(nextSession);
         window.history.replaceState(null, "", formatQuestionPath(targetQuestionId));
         return;
       }
@@ -289,6 +352,8 @@ export function App() {
           ...session.lastByFilter,
           [nextFilter]: targetQuestionId,
         },
+        searchQuery: options?.clearSearch ? "" : (session.searchQuery ?? ""),
+        searchQuestionId: options?.clearSearch ? null : (session.searchQuestionId ?? null),
         updatedAt: now,
       };
       setDeepLinkQuestionId(null);
@@ -296,23 +361,30 @@ export function App() {
       persistSession(nextSession);
       window.history.replaceState(null, "", formatQuestionPath(targetQuestionId));
     },
-    [hasActiveSearch, persistSession, session.activeFilter, session.lastByFilter]
+    [hasActiveSearch, persistSession, session]
   );
 
-  const handleSearchQueryChange = useCallback((nextQuery: string) => {
-    setDeepLinkQuestionId(null);
-    setDeepLinkMissingId(null);
-    setPinnedUnansweredId(null);
-    setSearchQuery(nextQuery);
-    setSearchQuestionId(null);
-  }, []);
+  const handleSearchQueryChange = useCallback(
+    (nextQuery: string) => {
+      setDeepLinkQuestionId(null);
+      setDeepLinkMissingId(null);
+      setPinnedUnansweredId(null);
+      persistSession({
+        ...session,
+        key: "session",
+        searchQuery: nextQuery,
+        searchQuestionId: null,
+        updatedAt: Date.now(),
+      });
+    },
+    [persistSession, session]
+  );
 
   const handleSelectFilter = useCallback(
     (nextFilter: FilterMode) => {
       setDeepLinkQuestionId(null);
       setDeepLinkMissingId(null);
       setPinnedUnansweredId(null);
-      setSearchQuestionId(null);
       const nextList = getFilteredQuestions(questions, nextFilter, progressMap);
       const remembered = session.lastByFilter[nextFilter];
       const nextId =
@@ -327,6 +399,8 @@ export function App() {
         lastByFilter: nextId
           ? { ...session.lastByFilter, [nextFilter]: nextId }
           : session.lastByFilter,
+        searchQuery: session.searchQuery ?? "",
+        searchQuestionId: null,
         updatedAt: Date.now(),
       };
       persistSession(nextSession);
@@ -338,7 +412,7 @@ export function App() {
         }
       }
     },
-    [hasActiveSearch, persistSession, progressMap, questions, session.lastByFilter]
+    [hasActiveSearch, persistSession, progressMap, questions, session.lastByFilter, session.searchQuery]
   );
 
   const enqueueProgressWrite = useCallback(
@@ -383,17 +457,25 @@ export function App() {
         return next;
       });
 
-      // If user was viewing via deep link or keyword search, don't overwrite normal study bookmark
-      if (!deepLinkQuestionId && !hasActiveSearch) {
-        persistSession({
-          ...session,
-          currentQuestionId: questionId,
-          lastByFilter: {
-            ...session.lastByFilter,
-            [session.activeFilter]: questionId,
-          },
-          updatedAt: now,
-        });
+      if (!deepLinkQuestionId) {
+        if (hasActiveSearch) {
+          // Persist active question within search results without overwriting normal study bookmark
+          persistSession({
+            ...session,
+            searchQuestionId: questionId,
+            updatedAt: now,
+          });
+        } else {
+          persistSession({
+            ...session,
+            currentQuestionId: questionId,
+            lastByFilter: {
+              ...session.lastByFilter,
+              [session.activeFilter]: questionId,
+            },
+            updatedAt: now,
+          });
+        }
       }
 
       enqueueProgressWrite(questionId, () =>
@@ -469,16 +551,14 @@ export function App() {
       navigateInSession(targetId);
       return;
     }
-    setSearchQuery("");
-    setSearchQuestionId(null);
     const currentList = getFilteredQuestions(questions, session.activeFilter, progressMap);
     if (currentList.some((q) => q.id === targetId)) {
-      navigateInSession(targetId, session.activeFilter);
+      navigateInSession(targetId, session.activeFilter, { clearSearch: true });
       if (hasActiveSearch) {
         showToast(`Wyczyszczono wyszukiwanie, aby otworzyć #${targetId}`);
       }
     } else {
-      navigateInSession(targetId, "all");
+      navigateInSession(targetId, "all", { clearSearch: true });
       showToast(`Przełączono na „Wszystkie”, aby otworzyć #${targetId}`);
     }
   }, [
@@ -495,7 +575,11 @@ export function App() {
   const handleReturnFromDeepLink = useCallback(() => {
     setDeepLinkQuestionId(null);
     const resumeId =
-      resolveResumeQuestionId(questions, questionIndex, session, progressMap) ??
+      (hasActiveSearch
+        ? (searchQuestionId && filteredQuestions.some((q) => q.id === searchQuestionId)
+            ? searchQuestionId
+            : filteredQuestions[0]?.id)
+        : resolveResumeQuestionId(questions, questionIndex, session, progressMap)) ??
       recentProgress?.questionId ??
       questions[0]?.id ??
       null;
@@ -504,14 +588,23 @@ export function App() {
     } else {
       window.history.replaceState(null, "", "/");
     }
-  }, [progressMap, questionIndex, questions, recentProgress?.questionId, session]);
+  }, [
+    filteredQuestions,
+    hasActiveSearch,
+    progressMap,
+    questionIndex,
+    questions,
+    recentProgress?.questionId,
+    searchQuestionId,
+    session,
+  ]);
 
   const handleCommitDeepLinkAsSession = useCallback(() => {
     if (!deepLinkQuestionId) return;
-    setSearchQuery("");
-    setSearchQuestionId(null);
     const inCurrentFilter = baseFilteredQuestions.some((q) => q.id === deepLinkQuestionId);
-    navigateInSession(deepLinkQuestionId, inCurrentFilter ? session.activeFilter : "all");
+    navigateInSession(deepLinkQuestionId, inCurrentFilter ? session.activeFilter : "all", {
+      clearSearch: true,
+    });
     showToast(`Zapisano pytanie #${deepLinkQuestionId} jako bieżące`);
   }, [
     baseFilteredQuestions,
@@ -527,9 +620,7 @@ export function App() {
       if (inCurrent) {
         navigateInSession(targetId);
       } else {
-        setSearchQuery("");
-        setSearchQuestionId(null);
-        navigateInSession(targetId, "all");
+        navigateInSession(targetId, "all", { clearSearch: true });
         showToast(`Przełączono widok na „Wszystkie”, aby otworzyć #${targetId}`);
       }
     },
@@ -602,7 +693,7 @@ export function App() {
   const handleConfirmImport = useCallback(
     async (payload: ProgressExportV1, mode: "replace" | "merge") => {
       progressOpSeqRef.current.clear();
-      await progressWriteChainRef.current;
+      await Promise.all([progressWriteChainRef.current, sessionWriteChainRef.current]);
       const result = await importProgressPayload(payload, mode);
       setProgressMap(result.progressMap);
       setSession(result.session);
@@ -623,7 +714,7 @@ export function App() {
 
   const handleResetAll = useCallback(async () => {
     progressOpSeqRef.current.clear();
-    await progressWriteChainRef.current;
+    await Promise.all([progressWriteChainRef.current, sessionWriteChainRef.current]);
     await clearAllProgress();
     const freshSession = createDefaultSession();
     const firstId = questions[0]?.id ?? null;
@@ -634,8 +725,6 @@ export function App() {
     setSession(freshSession);
     setDeepLinkQuestionId(null);
     setPinnedUnansweredId(null);
-    setSearchQuery("");
-    setSearchQuestionId(null);
     if (firstId) {
       window.history.replaceState(null, "", formatQuestionPath(firstId));
     }
