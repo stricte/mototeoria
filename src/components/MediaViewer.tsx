@@ -11,6 +11,7 @@ export function MediaViewer({ questionId, mediaPath }: MediaViewerProps) {
   const [reloadNonce, setReloadNonce] = useState(0);
   const [hasError, setHasError] = useState(false);
   const [isLoading, setIsLoading] = useState(Boolean(mediaPath));
+  const [showSpinner, setShowSpinner] = useState(false);
   const [isZoomed, setIsZoomed] = useState(false);
 
   const baseUrl = resolveMediaUrl(mediaPath);
@@ -23,9 +24,19 @@ export function MediaViewer({ questionId, mediaPath }: MediaViewerProps) {
   useEffect(() => {
     setHasError(false);
     setIsLoading(Boolean(mediaPath));
+    setShowSpinner(false);
     setIsZoomed(false);
     setReloadNonce(0);
   }, [questionId, mediaPath]);
+
+  useEffect(() => {
+    if (!isLoading || hasError) {
+      setShowSpinner(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setShowSpinner(true), 180);
+    return () => window.clearTimeout(timer);
+  }, [hasError, isLoading, mediaUrl]);
 
   if (!mediaUrl) {
     return (
@@ -42,7 +53,7 @@ export function MediaViewer({ questionId, mediaPath }: MediaViewerProps) {
     <>
       <div className="relative overflow-hidden rounded-2xl border border-slate-800 bg-black shadow-lg">
         <div className="relative flex aspect-video max-h-[38vh] w-full items-center justify-center bg-black">
-          {isLoading && !hasError && (
+          {showSpinner && !hasError && (
             <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-slate-950/60">
               <div className="h-7 w-7 animate-spin rounded-full border-2 border-slate-600 border-t-amber-400" />
             </div>

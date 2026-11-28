@@ -33,10 +33,20 @@ function VideoPlayerBox({
   onRetry: () => void;
 }) {
   const [status, setStatus] = useState<"idle" | "loading" | "readyToPlay" | "error">("loading");
+  const [showSpinner, setShowSpinner] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [hasEnded, setHasEnded] = useState(false);
   const [surfaceKey, setSurfaceKey] = useState(0);
+
+  useEffect(() => {
+    if (status !== "loading") {
+      setShowSpinner(false);
+      return;
+    }
+    const timer = setTimeout(() => setShowSpinner(true), 180);
+    return () => clearTimeout(timer);
+  }, [status, uri, retryCount]);
 
   const hasEndedRef = useRef(false);
   const hasStartedPlaybackRef = useRef(false);
@@ -260,7 +270,7 @@ function VideoPlayerBox({
           ) : null}
         </Pressable>
 
-        {status === "loading" && (
+        {showSpinner && (
           <View style={styles.loadingOverlay} pointerEvents="none">
             <ActivityIndicator size="large" color={COLORS.amberLight} />
             <Text style={styles.loadingText}>Ładowanie filmu...</Text>
@@ -458,6 +468,7 @@ export const MediaViewer = memo(function MediaViewer({
   const [retryCount, setRetryCount] = useState(0);
   const [imageError, setImageError] = useState(false);
   const [imageLoading, setImageLoading] = useState(true);
+  const [showImageSpinner, setShowImageSpinner] = useState(false);
   const [isZoomOpen, setIsZoomOpen] = useState(false);
 
   const mediaUrl = resolveMobileMediaUrl(mediaPath);
@@ -467,8 +478,18 @@ export const MediaViewer = memo(function MediaViewer({
     setRetryCount(0);
     setImageError(false);
     setImageLoading(true);
+    setShowImageSpinner(false);
     setIsZoomOpen(false);
   }, [mediaPath, questionId]);
+
+  useEffect(() => {
+    if (isVideo || !imageLoading || imageError) {
+      setShowImageSpinner(false);
+      return;
+    }
+    const timer = setTimeout(() => setShowImageSpinner(true), 180);
+    return () => clearTimeout(timer);
+  }, [imageError, imageLoading, isVideo, mediaPath, questionId, retryCount]);
 
   if (!mediaUrl) {
     return (
@@ -526,14 +547,14 @@ export const MediaViewer = memo(function MediaViewer({
             style={styles.image}
             contentFit="contain"
             cachePolicy="disk"
-            transition={150}
+            transition={80}
             onLoad={() => setImageLoading(false)}
             onError={() => {
               setImageLoading(false);
               setImageError(true);
             }}
           />
-          {imageLoading && (
+          {showImageSpinner && (
             <View style={styles.loadingOverlay} pointerEvents="none">
               <ActivityIndicator size="small" color={COLORS.amberLight} />
             </View>

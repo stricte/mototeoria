@@ -826,23 +826,25 @@ function MotoTeoriaApp() {
           keyboardShouldPersistTaps="handled"
         >
           {activeQuestion ? (
-            <Animated.View style={[styles.questionStage, swipeAnimatedStyle]}>
+            <View style={styles.questionStage}>
               <MediaViewer
                 mediaPath={activeQuestion.media}
                 questionId={activeQuestion.id}
               />
-              <QuestionCard
-                question={activeQuestion}
-                progress={activeProgress}
-                searchMeta={activeSearchMeta}
-                onSelectAnswer={handleSelectAnswer}
-                onRetryAnswer={handleRetryAnswer}
-                onToggleReview={handleToggleReview}
-                onToggleExplanation={handleToggleExplanation}
-                onShare={handleShare}
-                onSelectTag={handleSearchQueryChange}
-              />
-            </Animated.View>
+              <Animated.View style={swipeAnimatedStyle}>
+                <QuestionCard
+                  question={activeQuestion}
+                  progress={activeProgress}
+                  searchMeta={activeSearchMeta}
+                  onSelectAnswer={handleSelectAnswer}
+                  onRetryAnswer={handleRetryAnswer}
+                  onToggleReview={handleToggleReview}
+                  onToggleExplanation={handleToggleExplanation}
+                  onShare={handleShare}
+                  onSelectTag={handleSearchQueryChange}
+                />
+              </Animated.View>
+            </View>
           ) : (
             <View style={styles.emptyState}>
               <Ionicons
