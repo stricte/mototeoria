@@ -1,5 +1,5 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
-import { useMemo, useState } from "react";
+import { memo, useCallback, useDeferredValue, useMemo, useState } from "react";
 import {
   FlatList,
   Modal,
@@ -12,7 +12,12 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { FILTER_LABELS, formatTimestampPl } from "../../../shared/catalog-core";
 import { type SearchIndex, searchQuestions } from "../../../shared/search";
-import type { FilterMode, Question, QuestionProgress } from "../../../shared/types";
+import type {
+  FilterMode,
+  Question,
+  QuestionProgress,
+  QuestionSearchMeta,
+} from "../../../shared/types";
 import { COLORS } from "../theme";
 
 interface JumpSheetProps {
@@ -39,6 +44,66 @@ function getStatusDotColor(progress: QuestionProgress | undefined): string {
   if (progress.isCorrect === false) return COLORS.rose;
   return COLORS.textDim;
 }
+
+interface JumpSheetRowProps {
+  question: Question;
+  idxInFilter: number;
+  dotColor: string;
+  isCurrent: boolean;
+  showMetaTags: boolean;
+  meta: QuestionSearchMeta | null | undefined;
+  onSelect: (index: number) => void;
+}
+
+const JumpSheetRow = memo(function JumpSheetRow({
+  question,
+  idxInFilter,
+  dotColor,
+  isCurrent,
+  showMetaTags,
+  meta,
+  onSelect,
+}: JumpSheetRowProps) {
+  return (
+    <Pressable
+      onPress={() => onSelect(idxInFilter)}
+      style={({ pressed }) => [
+        styles.itemCard,
+        isCurrent && styles.itemCardCurrent,
+        pressed && styles.pressed,
+      ]}
+    >
+      <View style={[styles.statusDot, { backgroundColor: dotColor }]} />
+      <View style={styles.itemBody}>
+        <View style={styles.itemMetaRow}>
+          <Text style={styles.itemMetaText}>
+            Poz. {idxInFilter + 1} · #{question.id}
+          </Text>
+          <Text style={styles.itemMetaText}>
+            {question.section === "podstawowy" ? "Podst." : "Spec."} · {question.points} pkt
+          </Text>
+        </View>
+        <Text style={styles.itemText} numberOfLines={2}>
+          {question.text}
+        </Text>
+        {showMetaTags && meta && (meta.signs.length > 0 || meta.tags.length > 0) ? (
+          <View style={styles.itemTags}>
+            {meta.signs.slice(0, 2).map((sign) => (
+              <View key={sign} style={styles.itemSignPill}>
+                <Text style={styles.itemSignText}>{sign}</Text>
+              </View>
+            ))}
+            {meta.tags.slice(0, 3).map((tag) => (
+              <View key={tag} style={styles.itemTagPill}>
+                <Text style={styles.itemTagText}>{tag}</Text>
+              </View>
+            ))}
+          </View>
+        ) : null}
+      </View>
+    </Pressable>
+  );
+});
 
 export function JumpSheet({
   isOpen,
@@ -69,11 +134,14 @@ export function JumpSheet({
   }, [filteredQuestions]);
 
   const trimmedSearch = searchInput.trim();
+  const deferredSearch = useDeferredValue(trimmedSearch);
 
   const listItems = useMemo(() => {
-    if (!trimmedSearch) return filteredQuestions;
-    return searchQuestions(filteredQuestions, trimmedSearch, searchIndex).map((m) => m.question);
-  }, [filteredQuestions, searchIndex, trimmedSearch]);
+    if (!deferredSearch) return filteredQuestions;
+    return searchQuestions(filteredQuestions, deferredSearch, searchIndex).map(
+      (m) => m.question
+    );
+  }, [deferredSearch, filteredQuestions, searchIndex]);
 
   const handlePositionSubmit = () => {
     setErrorMsg(null);
@@ -105,6 +173,45 @@ export function JumpSheet({
     setSearchInput("");
     onClose();
   };
+
+  const handleSelectRow = useCallback(
+    (idxInFilter: number) => {
+      onJumpToFilteredIndex(idxInFilter);
+      onClose();
+    },
+    [onClose, onJumpToFilteredIndex]
+  );
+
+  const showMetaTags = deferredSearch.length > 0;
+
+  const renderItem = useCallback(
+    ({ item: q }: { item: Question }) => {
+      const idxInFilter = filteredIdxById.get(q.id) ?? 0;
+      const prog = progressMap.get(q.id);
+      const isCurrent = q.id === currentQuestionId;
+      const meta = showMetaTags ? searchIndex.byId.get(q.id)?.meta : null;
+
+      return (
+        <JumpSheetRow
+          question={q}
+          idxInFilter={idxInFilter}
+          dotColor={getStatusDotColor(prog)}
+          isCurrent={isCurrent}
+          showMetaTags={showMetaTags}
+          meta={meta}
+          onSelect={handleSelectRow}
+        />
+      );
+    },
+    [
+      currentQuestionId,
+      filteredIdxById,
+      handleSelectRow,
+      progressMap,
+      searchIndex,
+      showMetaTags,
+    ]
+  );
 
   return (
     <Modal
@@ -236,67 +343,16 @@ export function JumpSheet({
           keyExtractor={(item) => item.id}
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={styles.listContent}
-          initialNumToRender={16}
-          maxToRenderPerBatch={20}
-          windowSize={9}
+          initialNumToRender={14}
+          maxToRenderPerBatch={16}
+          windowSize={7}
+          removeClippedSubviews
           ListEmptyComponent={
             <View style={styles.emptyBox}>
               <Text style={styles.emptyText}>Brak pasujących pytań w tym widoku.</Text>
             </View>
           }
-          renderItem={({ item: q }) => {
-            const idxInFilter = filteredIdxById.get(q.id) ?? 0;
-            const prog = progressMap.get(q.id);
-            const isCurrent = q.id === currentQuestionId;
-            const meta = searchIndex.byId.get(q.id)?.meta;
-
-            return (
-              <Pressable
-                onPress={() => {
-                  onJumpToFilteredIndex(idxInFilter);
-                  onClose();
-                }}
-                style={({ pressed }) => [
-                  styles.itemCard,
-                  isCurrent && styles.itemCardCurrent,
-                  pressed && styles.pressed,
-                ]}
-              >
-                <View
-                  style={[styles.statusDot, { backgroundColor: getStatusDotColor(prog) }]}
-                />
-                <View style={styles.itemBody}>
-                  <View style={styles.itemMetaRow}>
-                    <Text style={styles.itemMetaText}>
-                      Poz. {idxInFilter + 1} · #{q.id}
-                    </Text>
-                    <Text style={styles.itemMetaText}>
-                      {q.section === "podstawowy" ? "Podst." : "Spec."} · {q.points} pkt
-                    </Text>
-                  </View>
-                  <Text style={styles.itemText} numberOfLines={2}>
-                    {q.text}
-                  </Text>
-                  {trimmedSearch.length > 0 &&
-                    meta &&
-                    (meta.signs.length > 0 || meta.tags.length > 0) && (
-                      <View style={styles.itemTags}>
-                        {meta.signs.slice(0, 2).map((sign) => (
-                          <View key={sign} style={styles.itemSignPill}>
-                            <Text style={styles.itemSignText}>{sign}</Text>
-                          </View>
-                        ))}
-                        {meta.tags.slice(0, 3).map((tag) => (
-                          <View key={tag} style={styles.itemTagPill}>
-                            <Text style={styles.itemTagText}>{tag}</Text>
-                          </View>
-                        ))}
-                      </View>
-                    )}
-                </View>
-              </Pressable>
-            );
-          }}
+          renderItem={renderItem}
         />
       </SafeAreaView>
     </Modal>

@@ -1,7 +1,16 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
 import * as Haptics from "expo-haptics";
+import { Image as ExpoImage } from "expo-image";
 import { StatusBar } from "expo-status-bar";
-import { type ComponentRef, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type ComponentRef,
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   ActivityIndicator,
   Animated,
@@ -29,7 +38,12 @@ import {
   getMostRecentlyAnswered,
   parseAndValidateExport,
 } from "../shared/progress-core";
-import { buildSearchIndex, getSuggestedTopics, searchQuestions } from "../shared/search";
+import {
+  buildSearchIndex,
+  getSuggestedTopics,
+  type SearchIndex,
+  searchQuestions,
+} from "../shared/search";
 import type {
   FilterMode,
   ProgressExportV1,
@@ -44,7 +58,7 @@ import { MediaViewer } from "./src/components/MediaViewer";
 import { ProgressModal } from "./src/components/ProgressModal";
 import { QuestionCard } from "./src/components/QuestionCard";
 import { loadBundledCatalog, loadBundledSearchMeta } from "./src/lib/catalog";
-import { buildQuestionShareUrl } from "./src/lib/config";
+import { buildQuestionShareUrl, resolveMobileMediaUrl } from "./src/lib/config";
 import { mobileDb } from "./src/lib/sqlite-db";
 import { COLORS } from "./src/theme";
 
@@ -87,10 +101,15 @@ function MotoTeoriaApp() {
     }
     return map;
   }, [questions]);
-  const searchIndex = useMemo(
-    () => buildSearchIndex(questions, searchMeta),
-    [questions, searchMeta]
-  );
+
+  // Lazily build the search index so cold start is never blocked by indexing 59k tokens
+  const searchIndexRef = useRef<SearchIndex | null>(null);
+  const getOrBuildSearchIndex = useCallback((): SearchIndex => {
+    if (!searchIndexRef.current) {
+      searchIndexRef.current = buildSearchIndex(questions, searchMeta);
+    }
+    return searchIndexRef.current;
+  }, [questions, searchMeta]);
 
   const [progressMap, setProgressMap] = useState<Map<string, QuestionProgress>>(new Map());
   const [session, setSession] = useState<SessionState>(() => createDefaultSession());
@@ -123,6 +142,15 @@ function MotoTeoriaApp() {
     }, 550);
     return () => clearTimeout(timer);
   }, [isLoading, loadError, splashOpacity]);
+
+  // Warm up search index quietly after splash finishes so first search tap is instant
+  useEffect(() => {
+    if (isLoading || splashVisible || searchIndexRef.current) return;
+    const timer = setTimeout(() => {
+      getOrBuildSearchIndex();
+    }, 200);
+    return () => clearTimeout(timer);
+  }, [getOrBuildSearchIndex, isLoading, splashVisible]);
 
   const searchQuery = session.searchQuery ?? "";
   const searchQuestionId = session.searchQuestionId ?? null;
@@ -234,19 +262,20 @@ function MotoTeoriaApp() {
   ]);
 
   const trimmedSearch = searchQuery.trim();
+  const deferredSearch = useDeferredValue(trimmedSearch);
 
   const filteredQuestions = useMemo(() => {
-    if (!trimmedSearch) return baseFilteredQuestions;
-    return searchQuestions(baseFilteredQuestions, trimmedSearch, searchIndex).map(
+    if (!deferredSearch) return baseFilteredQuestions;
+    return searchQuestions(baseFilteredQuestions, deferredSearch, getOrBuildSearchIndex()).map(
       (m) => m.question
     );
-  }, [baseFilteredQuestions, searchIndex, trimmedSearch]);
+  }, [baseFilteredQuestions, deferredSearch, getOrBuildSearchIndex]);
 
   // Compute suggested topic chips lazily only when search panel is open and query is empty
   const suggestedTopics = useMemo(() => {
     if (!isSearchOpen || trimmedSearch.length > 0) return [];
-    return getSuggestedTopics(baseFilteredQuestions, searchIndex);
-  }, [baseFilteredQuestions, isSearchOpen, searchIndex, trimmedSearch.length]);
+    return getSuggestedTopics(baseFilteredQuestions, getOrBuildSearchIndex());
+  }, [baseFilteredQuestions, getOrBuildSearchIndex, isSearchOpen, trimmedSearch.length]);
 
   const stats = useMemo(
     () => computeCatalogStats(questions, progressMap),
@@ -260,12 +289,12 @@ function MotoTeoriaApp() {
 
   const activeSessionIndex = useMemo(() => {
     if (filteredQuestions.length === 0) return -1;
-    const preferredId = trimmedSearch ? searchQuestionId : session.currentQuestionId;
+    const preferredId = deferredSearch ? searchQuestionId : session.currentQuestionId;
     if (preferredId) {
       const idx = filteredQuestions.findIndex((q) => q.id === preferredId);
       if (idx !== -1) return idx;
     }
-    if (!trimmedSearch) {
+    if (!deferredSearch) {
       const lastForFilter = session.lastByFilter[session.activeFilter];
       if (lastForFilter) {
         const idx = filteredQuestions.findIndex((q) => q.id === lastForFilter);
@@ -274,13 +303,28 @@ function MotoTeoriaApp() {
     }
     return 0;
   }, [
+    deferredSearch,
     filteredQuestions,
     searchQuestionId,
     session.activeFilter,
     session.currentQuestionId,
     session.lastByFilter,
-    trimmedSearch,
   ]);
+
+  // Prefetch nearby JPG images into disk cache so tapping Next/Prev is instant
+  useEffect(() => {
+    if (isLoading || activeSessionIndex < 0) return;
+    const urls: string[] = [];
+    for (const offset of [1, 2, 3, -1]) {
+      const candidate = filteredQuestions[activeSessionIndex + offset];
+      if (!candidate?.media || candidate.media.toLowerCase().endsWith(".mp4")) continue;
+      const url = resolveMobileMediaUrl(candidate.media);
+      if (url) urls.push(url);
+    }
+    if (urls.length > 0) {
+      ExpoImage.prefetch(urls, "disk").catch(() => {});
+    }
+  }, [activeSessionIndex, filteredQuestions, isLoading]);
 
   const activeQuestion: Question | null =
     activeSessionIndex >= 0 ? (filteredQuestions[activeSessionIndex] ?? null) : null;
@@ -367,7 +411,7 @@ function MotoTeoriaApp() {
           : (nextBaseList[0]?.id ?? null);
 
       const nextSearchMatches = trimmedSearch
-        ? searchQuestions(nextBaseList, trimmedSearch, searchIndex)
+        ? searchQuestions(nextBaseList, trimmedSearch, getOrBuildSearchIndex())
         : [];
       const nextSearchId = trimmedSearch
         ? (searchQuestionId && nextSearchMatches.some((m) => m.question.id === searchQuestionId)
@@ -388,11 +432,11 @@ function MotoTeoriaApp() {
       scrollToTop();
     },
     [
+      getOrBuildSearchIndex,
       persistSession,
       progressMap,
       questions,
       scrollToTop,
-      searchIndex,
       searchQuestionId,
       session,
       trimmedSearch,
@@ -403,24 +447,18 @@ function MotoTeoriaApp() {
     (nextQuery: string) => {
       setPinnedUnansweredId(null);
       const cleaned = nextQuery.trim();
-      let nextSearchId: string | null = null;
-      if (cleaned) {
-        const matches = searchQuestions(baseFilteredQuestions, cleaned, searchIndex);
-        nextSearchId =
-          searchQuestionId && matches.some((m) => m.question.id === searchQuestionId)
-            ? searchQuestionId
-            : (matches[0]?.question.id ?? null);
-      }
-
+      // Do not run synchronous searchQuestions here — filteredQuestions uses
+      // useDeferredValue(trimmedSearch) and activeSessionIndex falls back to
+      // index 0 when searchQuestionId is absent from the updated matches.
       persistSession({
         ...session,
         searchQuery: nextQuery,
-        searchQuestionId: nextSearchId,
+        searchQuestionId: cleaned ? searchQuestionId : null,
         updatedAt: Date.now(),
       });
       scrollToTop();
     },
-    [baseFilteredQuestions, persistSession, scrollToTop, searchIndex, searchQuestionId, session]
+    [persistSession, scrollToTop, searchQuestionId, session]
   );
 
   const handlePrev = useCallback(() => {
@@ -866,7 +904,7 @@ function MotoTeoriaApp() {
           activeSearchQuery={searchQuery}
           filteredQuestions={filteredQuestions}
           allQuestions={questions}
-          searchIndex={searchIndex}
+          searchIndex={getOrBuildSearchIndex()}
           currentQuestionId={activeQuestion?.id ?? ""}
           progressMap={progressMap}
           recentProgress={recentProgress}
