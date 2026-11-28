@@ -72,6 +72,16 @@ describe("Catalog filtering, stats, and deep links", () => {
     ]);
 
     expect(getFilteredQuestions(SAMPLE_QUESTIONS, "all", progress)).toHaveLength(3);
+    expect(getFilteredQuestions(SAMPLE_QUESTIONS, "unanswered", progress).map((q) => q.id)).toEqual(
+      ["6471"]
+    );
+    // Question with progress record but cleared lastAnswer (retry) also counts as unanswered
+    const withCleared = new Map(progress);
+    withCleared.set("99", { ...createEmptyProgress("99"), lastAnswer: null, needsReview: true });
+    expect(
+      getFilteredQuestions(SAMPLE_QUESTIONS, "unanswered", withCleared).map((q) => q.id)
+    ).toEqual(["99", "6471"]);
+
     expect(getFilteredQuestions(SAMPLE_QUESTIONS, "podstawowy", progress).map((q) => q.id)).toEqual([
       "99",
     ]);

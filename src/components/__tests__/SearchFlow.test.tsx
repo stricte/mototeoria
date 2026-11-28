@@ -139,4 +139,43 @@ describe("App keyword search and filtering flow", () => {
     expect(await screen.findByText(/Nr #201/)).toBeInTheDocument();
     expect(screen.getByText(/1 \/ 1 · #201/)).toBeInTheDocument();
   });
+
+  it("supports the 'Bez odpowiedzi' tab, keeps just-answered question visible until navigating, and combines with keyword search", async () => {
+    stubFetch(true);
+    render(<App />);
+
+    // Answer #99 first in "Wszystkie"
+    expect(await screen.findByText(/Nr #99/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Tak/ }));
+    expect(await screen.findByText("Poprawna odpowiedź!")).toBeInTheDocument();
+
+    // Switch to "Bez odpowiedzi" -> only #201 and #202 remain (count = 2)
+    const unansweredTab = screen.getByRole("button", { name: /Bez odpowiedzi/ });
+    expect(unansweredTab).toHaveTextContent("2");
+    fireEvent.click(unansweredTab);
+
+    expect(await screen.findByText(/Nr #201/)).toBeInTheDocument();
+    expect(screen.getByText(/1 \/ 2 · #201/)).toBeInTheDocument();
+
+    // Answer #201 while in "Bez odpowiedzi": stays on #201 so user sees feedback, while badge drops to 1
+    fireEvent.click(screen.getByRole("button", { name: /Nie/ }));
+    expect(await screen.findByText("Poprawna odpowiedź!")).toBeInTheDocument();
+    expect(screen.getByText(/Nr #201/)).toBeInTheDocument();
+    expect(unansweredTab).toHaveTextContent("1");
+
+    // Click "Następne" -> moves to #202 and removes #201 from unanswered list (now 1 / 1)
+    fireEvent.click(screen.getByRole("button", { name: /Następne/ }));
+    await waitFor(() => {
+      expect(screen.getByText(/Nr #202/)).toBeInTheDocument();
+      expect(screen.getByText(/1 \/ 1 · #202/)).toBeInTheDocument();
+    });
+
+    // Keyword search inside "Bez odpowiedzi": "policjant" matches #202, "tramwaj" has 0 unanswered matches
+    fireEvent.click(screen.getByRole("button", { name: /Szukaj pytań po słowach kluczowych/ }));
+    const searchInput = screen.getByLabelText("Wyszukaj pytania po słowach kluczowych");
+    fireEvent.change(searchInput, { target: { value: "tramwaj" } });
+
+    expect(await screen.findByText(/Brak pytań pasujących do „tramwaj”/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Szukaj we wszystkich" })).toBeInTheDocument();
+  });
 });

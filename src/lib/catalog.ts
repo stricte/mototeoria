@@ -58,6 +58,11 @@ export function getFilteredQuestions(
   switch (filter) {
     case "all":
       return questions;
+    case "unanswered":
+      return questions.filter((q) => {
+        const p = progressMap.get(q.id);
+        return !p || p.lastAnswer === null;
+      });
     case "podstawowy":
       return questions.filter((q) => q.section === "podstawowy");
     case "specjalistyczny":
@@ -148,6 +153,7 @@ export function formatTimestampPl(timestamp: number): string {
 
 export const FILTER_LABELS: Record<FilterMode, string> = {
   all: "Wszystkie",
+  unanswered: "Bez odpowiedzi",
   podstawowy: "Podstawowe",
   specjalistyczny: "Specjalistyczne",
   review: "Do powtórki",
