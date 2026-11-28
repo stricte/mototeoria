@@ -1,11 +1,10 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { Image } from "expo-image";
 import { useVideoPlayer, VideoView } from "expo-video";
-import { type ComponentRef, memo, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Animated,
-  type GestureResponderEvent,
   Modal,
   PanResponder,
   Pressable,
@@ -23,14 +22,6 @@ interface MediaViewerProps {
   questionId: string;
 }
 
-function formatVideoTime(seconds: number): string {
-  if (!Number.isFinite(seconds) || seconds <= 0) return "0:00";
-  const whole = Math.floor(seconds);
-  const mins = Math.floor(whole / 60);
-  const secs = whole % 60;
-  return `${mins}:${secs < 10 ? "0" : ""}${secs}`;
-}
-
 function VideoPlayerBox({
   uri,
   retryCount,
@@ -44,16 +35,10 @@ function VideoPlayerBox({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [hasEnded, setHasEnded] = useState(false);
-  const [currentTime, setCurrentTime] = useState(0);
-  const [duration, setDuration] = useState(0);
-
-  const videoViewRef = useRef<ComponentRef<typeof VideoView>>(null);
-  const seekBarWidthRef = useRef(0);
 
   // Create player once and swap sources via replaceAsync to avoid UI-thread ExoPlayer teardown/recreation lag
   const player = useVideoPlayer(null, (p) => {
     p.loop = false;
-    p.timeUpdateEventInterval = 0.2;
   });
 
   useEffect(() => {
@@ -64,15 +49,6 @@ function VideoPlayerBox({
         setIsPlaying(false);
       } else {
         setErrorMsg(null);
-        if (payload.status === "readyToPlay" && player.duration > 0) {
-          setDuration(player.duration);
-        }
-      }
-    });
-
-    const sourceSub = player.addListener("sourceLoad", (payload) => {
-      if (payload.duration > 0) {
-        setDuration(payload.duration);
       }
     });
 
@@ -83,27 +59,14 @@ function VideoPlayerBox({
       }
     });
 
-    const timeSub = player.addListener("timeUpdate", (payload) => {
-      setCurrentTime(payload.currentTime);
-      if (player.duration > 0) {
-        setDuration(player.duration);
-      }
-    });
-
     const endSub = player.addListener("playToEnd", () => {
       setIsPlaying(false);
       setHasEnded(true);
-      if (player.duration > 0) {
-        setCurrentTime(player.duration);
-        setDuration(player.duration);
-      }
     });
 
     return () => {
       statusSub.remove();
-      sourceSub.remove();
       playingSub.remove();
-      timeSub.remove();
       endSub.remove();
     };
   }, [player]);
@@ -114,8 +77,6 @@ function VideoPlayerBox({
     setErrorMsg(null);
     setIsPlaying(false);
     setHasEnded(false);
-    setCurrentTime(0);
-    setDuration(0);
 
     try {
       player.pause();
@@ -145,7 +106,6 @@ function VideoPlayerBox({
         player.pause();
       } else if (hasEnded) {
         setHasEnded(false);
-        setCurrentTime(0);
         player.replay();
       } else {
         player.play();
@@ -153,34 +113,6 @@ function VideoPlayerBox({
     } catch {
       onRetry();
     }
-  };
-
-  const handleReplay = () => {
-    try {
-      setHasEnded(false);
-      setCurrentTime(0);
-      player.replay();
-    } catch {
-      onRetry();
-    }
-  };
-
-  const handleSeek = (event: GestureResponderEvent) => {
-    const barWidth = seekBarWidthRef.current;
-    if (barWidth <= 0 || duration <= 0) return;
-    const ratio = Math.max(0, Math.min(1, event.nativeEvent.locationX / barWidth));
-    const targetSec = ratio * duration;
-    try {
-      player.currentTime = targetSec;
-      setCurrentTime(targetSec);
-      setHasEnded(false);
-    } catch {
-      // Ignore seek errors while loading
-    }
-  };
-
-  const handleEnterFullscreen = () => {
-    videoViewRef.current?.enterFullscreen().catch(() => {});
   };
 
   if (status === "error") {
@@ -202,21 +134,16 @@ function VideoPlayerBox({
     );
   }
 
-  const progressRatio = duration > 0 ? Math.max(0, Math.min(1, currentTime / duration)) : 0;
-
   return (
     <View style={styles.mediaFrame}>
       <View style={styles.videoWrap}>
-        {/* Disable ExoPlayer's native inline overlay (5s timeout hides short exam clips);
-            fullscreen mode still gets native Android controls automatically. */}
+        {/* Hide all native controls — tap anywhere on the video to play/pause/replay */}
         <VideoView
-          ref={videoViewRef}
           player={player}
           style={styles.video}
           nativeControls={false}
           contentFit="contain"
           surfaceType="textureView"
-          fullscreenOptions={{ enable: true }}
         />
 
         <Pressable
@@ -228,21 +155,14 @@ function VideoPlayerBox({
           }
         >
           {!isPlaying && status !== "loading" ? (
-            hasEnded ? (
-              <View style={styles.centerReplayPill}>
-                <Ionicons name="refresh" size={18} color={COLORS.amberLight} />
-                <Text style={styles.centerReplayText}>Odtwórz ponownie</Text>
-              </View>
-            ) : (
-              <View style={styles.centerPlayCircle}>
-                <Ionicons
-                  name="play"
-                  size={28}
-                  color={COLORS.amberLight}
-                  style={styles.centerPlayIcon}
-                />
-              </View>
-            )
+            <View style={styles.centerPlayCircle}>
+              <Ionicons
+                name={hasEnded ? "refresh" : "play"}
+                size={26}
+                color={COLORS.amberLight}
+                style={!hasEnded ? styles.centerPlayIcon : undefined}
+              />
+            </View>
           ) : null}
         </Pressable>
 
@@ -252,72 +172,6 @@ function VideoPlayerBox({
             <Text style={styles.loadingText}>Ładowanie filmu...</Text>
           </View>
         )}
-      </View>
-
-      {/* Dedicated control bar below the video frame so road signs and traffic are never obscured */}
-      <View style={styles.videoControlsPanel}>
-        <View style={styles.seekRow}>
-          <Pressable
-            onPress={handleSeek}
-            onLayout={(e) => {
-              seekBarWidthRef.current = e.nativeEvent.layout.width;
-            }}
-            style={styles.seekTouchArea}
-            accessibilityRole="adjustable"
-            accessibilityLabel="Pasek postępu wideo"
-          >
-            <View style={styles.seekTrack}>
-              <View style={[styles.seekFill, { width: `${progressRatio * 100}%` }]} />
-              <View style={[styles.seekThumb, { left: `${progressRatio * 100}%` }]} />
-            </View>
-          </Pressable>
-          <Text style={styles.timeText}>
-            {formatVideoTime(currentTime)} / {formatVideoTime(duration)}
-          </Text>
-        </View>
-
-        <View style={styles.videoFooter}>
-          <View style={styles.videoFooterLeft}>
-            <Pressable
-              onPress={handleTogglePlay}
-              disabled={status === "loading"}
-              style={({ pressed }) => [
-                styles.playToggleBtn,
-                pressed && styles.pressed,
-                status === "loading" && styles.disabledBtn,
-              ]}
-            >
-              <Ionicons
-                name={isPlaying ? "pause" : "play"}
-                size={13}
-                color={COLORS.amberLight}
-              />
-              <Text style={styles.playToggleText}>{isPlaying ? "Pauza" : "Odtwórz"}</Text>
-            </Pressable>
-
-            <Pressable
-              onPress={handleReplay}
-              disabled={status === "loading"}
-              style={({ pressed }) => [
-                styles.replayBtn,
-                pressed && styles.pressed,
-                status === "loading" && styles.disabledBtn,
-              ]}
-            >
-              <Ionicons name="play-back-outline" size={13} color={COLORS.textSecondary} />
-              <Text style={styles.replayText}>Od początku</Text>
-            </Pressable>
-          </View>
-
-          <Pressable
-            onPress={handleEnterFullscreen}
-            style={({ pressed }) => [styles.replayBtn, pressed && styles.pressed]}
-            accessibilityRole="button"
-            accessibilityLabel="Pełny ekran"
-          >
-            <Ionicons name="expand-outline" size={14} color={COLORS.textSecondary} />
-          </Pressable>
-        </View>
       </View>
     </View>
   );
@@ -634,114 +488,6 @@ const styles = StyleSheet.create({
   },
   centerPlayIcon: {
     marginLeft: 3,
-  },
-  centerReplayPill: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderRadius: 999,
-    backgroundColor: "rgba(2, 6, 23, 0.8)",
-    borderWidth: 1,
-    borderColor: "rgba(251, 191, 36, 0.65)",
-  },
-  centerReplayText: {
-    color: COLORS.text,
-    fontSize: 13,
-    fontWeight: "700",
-  },
-  videoControlsPanel: {
-    backgroundColor: COLORS.surface,
-    borderTopWidth: 1,
-    borderTopColor: COLORS.border,
-    paddingHorizontal: 12,
-    paddingTop: 6,
-    paddingBottom: 8,
-    gap: 4,
-  },
-  seekRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-  },
-  seekTouchArea: {
-    flex: 1,
-    paddingVertical: 9,
-    justifyContent: "center",
-  },
-  seekTrack: {
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: COLORS.elevated,
-    position: "relative",
-    justifyContent: "center",
-  },
-  seekFill: {
-    height: "100%",
-    borderRadius: 2,
-    backgroundColor: COLORS.amber,
-  },
-  seekThumb: {
-    position: "absolute",
-    width: 12,
-    height: 12,
-    borderRadius: 6,
-    marginLeft: -6,
-    backgroundColor: COLORS.amberLight,
-    borderWidth: 1.5,
-    borderColor: COLORS.bg,
-  },
-  timeText: {
-    color: COLORS.textMuted,
-    fontSize: 11,
-    fontWeight: "600",
-    fontVariant: ["tabular-nums"],
-    minWidth: 66,
-    textAlign: "right",
-  },
-  videoFooter: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-  },
-  videoFooterLeft: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-  },
-  playToggleBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 5,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 8,
-    backgroundColor: COLORS.amberSoft,
-    borderWidth: 1,
-    borderColor: COLORS.amberBorder,
-  },
-  playToggleText: {
-    color: COLORS.amberLight,
-    fontSize: 11,
-    fontWeight: "700",
-  },
-  replayBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    paddingHorizontal: 9,
-    paddingVertical: 5,
-    borderRadius: 8,
-    backgroundColor: COLORS.elevated,
-  },
-  replayText: {
-    color: COLORS.textSecondary,
-    fontSize: 11,
-    fontWeight: "600",
-  },
-  disabledBtn: {
-    opacity: 0.45,
   },
   imageBox: {
     width: "100%",
