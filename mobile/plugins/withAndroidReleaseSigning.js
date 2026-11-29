@@ -7,7 +7,7 @@ def mototeoriaKeyPassword = System.getenv("ANDROID_KEY_PASSWORD") ?: (project.fi
 def hasMototeoriaReleaseSigning = mototeoriaStoreFile.toString().trim().length() > 0
 
 gradle.taskGraph.whenReady { graph ->
-    if (graph.allTasks.any { it.name.toLowerCase().contains("bundlerelease") } && !hasMototeoriaReleaseSigning) {
+    if (graph.allTasks.any { it.name == "bundleRelease" } && !hasMototeoriaReleaseSigning) {
         throw new GradleException("bundleRelease requires upload keystore credentials (MOTOTEORIA_UPLOAD_STORE_FILE / ANDROID_KEYSTORE_*).")
     }
 }`;
