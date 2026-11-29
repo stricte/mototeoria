@@ -791,7 +791,7 @@ export function App() {
 
   const handleExport = useCallback(() => {
     const payload = buildExportPayload(session, progressMap, catalogVersion);
-    const blob = new Blob([JSON.stringify(payload, null, 2)], {
+    const blob = new Blob([JSON.stringify(payload)], {
       type: "application/json",
     });
     const url = URL.createObjectURL(blob);
