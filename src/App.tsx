@@ -1,18 +1,12 @@
 import { ArrowLeft, Compass, Link2, Search } from "lucide-react";
-import {
-  type TouchEvent,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BottomNav } from "./components/BottomNav";
 import { Header } from "./components/Header";
 import { JumpSheet } from "./components/JumpSheet";
 import { MediaViewer } from "./components/MediaViewer";
 import { ProgressModal } from "./components/ProgressModal";
 import { QuestionCard } from "./components/QuestionCard";
+import { useWebSwipeTransition } from "./hooks/useWebSwipeTransition";
 import {
   buildQuestionIndex,
   computeCatalogStats,
@@ -107,7 +101,6 @@ export function App() {
     index: SearchIndex;
   } | null>(null);
   const prefetchedImagesRef = useRef<Set<string>>(new Set());
-  const touchStartRef = useRef<{ x: number; y: number; time: number } | null>(null);
 
   const searchQuery = session.searchQuery ?? "";
   const searchQuestionId = session.searchQuestionId ?? null;
@@ -695,17 +688,44 @@ export function App() {
     [filteredQuestions, navigateInSession, showToast]
   );
 
-  const handlePrev = useCallback(() => {
+  const goPrev = useCallback(() => {
     if (currentFilteredIdx > 0) {
       navigateInSession(filteredQuestions[currentFilteredIdx - 1].id);
     }
   }, [currentFilteredIdx, filteredQuestions, navigateInSession]);
 
-  const handleNext = useCallback(() => {
+  const goNext = useCallback(() => {
     if (currentFilteredIdx >= 0 && currentFilteredIdx < filteredQuestions.length - 1) {
       navigateInSession(filteredQuestions[currentFilteredIdx + 1].id);
     }
   }, [currentFilteredIdx, filteredQuestions, navigateInSession]);
+
+  const {
+    stageRef,
+    markButtonTransition,
+    touchHandlers: swipeTouchHandlers,
+  } = useWebSwipeTransition({
+    enabled: Boolean(activeQuestion) && !isJumpOpen && !isStatsOpen && !deepLinkQuestionId,
+    activeKey: activeQuestion?.id ?? null,
+    hasPrev: currentFilteredIdx > 0,
+    hasNext: currentFilteredIdx >= 0 && currentFilteredIdx < filteredQuestions.length - 1,
+    onPrev: goPrev,
+    onNext: goNext,
+  });
+
+  const handlePrev = useCallback(() => {
+    if (currentFilteredIdx > 0) {
+      markButtonTransition("prev");
+      goPrev();
+    }
+  }, [currentFilteredIdx, goPrev, markButtonTransition]);
+
+  const handleNext = useCallback(() => {
+    if (currentFilteredIdx >= 0 && currentFilteredIdx < filteredQuestions.length - 1) {
+      markButtonTransition("next");
+      goNext();
+    }
+  }, [currentFilteredIdx, filteredQuestions.length, goNext, markButtonTransition]);
 
   // Keyboard navigation on desktop
   useEffect(() => {
@@ -719,51 +739,6 @@ export function App() {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [handleNext, handlePrev, isJumpOpen, isStatsOpen]);
-
-  // Horizontal touch swipe navigation on mobile browsers (← Next / → Prev)
-  const handleMainTouchStart = useCallback(
-    (e: TouchEvent<HTMLElement>) => {
-      if (isJumpOpen || isStatsOpen || deepLinkQuestionId || e.touches.length !== 1) {
-        touchStartRef.current = null;
-        return;
-      }
-      const target = e.target as HTMLElement | null;
-      if (target?.closest("input, textarea, video")) {
-        touchStartRef.current = null;
-        return;
-      }
-      const touch = e.touches[0];
-      const edgeGuard = 28;
-      if (touch.clientX < edgeGuard || touch.clientX > window.innerWidth - edgeGuard) {
-        touchStartRef.current = null;
-        return;
-      }
-      touchStartRef.current = { x: touch.clientX, y: touch.clientY, time: Date.now() };
-    },
-    [deepLinkQuestionId, isJumpOpen, isStatsOpen]
-  );
-
-  const handleMainTouchEnd = useCallback(
-    (e: TouchEvent<HTMLElement>) => {
-      const start = touchStartRef.current;
-      touchStartRef.current = null;
-      if (!start || e.changedTouches.length !== 1) return;
-
-      const touch = e.changedTouches[0];
-      const dx = touch.clientX - start.x;
-      const dy = touch.clientY - start.y;
-      const dt = Date.now() - start.time;
-      const absDx = Math.abs(dx);
-      const absDy = Math.abs(dy);
-
-      if (absDx <= absDy * 1.6) return;
-      if (absDx > 60 || (absDx > 36 && dt < 280)) {
-        if (dx < 0) handleNext();
-        else handlePrev();
-      }
-    },
-    [handleNext, handlePrev]
-  );
 
   const handleShare = useCallback(async () => {
     if (!activeQuestion) return;
@@ -894,9 +869,8 @@ export function App() {
       />
 
       <main
-        className="mx-auto max-w-2xl space-y-3 px-3 pt-3 pb-24"
-        onTouchStart={handleMainTouchStart}
-        onTouchEnd={handleMainTouchEnd}
+        className="mx-auto max-w-2xl space-y-3 overflow-x-hidden px-3 pt-3 pb-24"
+        {...swipeTouchHandlers}
       >
         {deepLinkMissingId && (
           <div className="rounded-xl border border-rose-500/30 bg-rose-950/30 px-3 py-2 text-xs text-rose-200">
@@ -932,7 +906,7 @@ export function App() {
         )}
 
         {activeQuestion ? (
-          <>
+          <div ref={stageRef} className="space-y-3">
             <MediaViewer questionId={activeQuestion.id} mediaPath={activeQuestion.media} />
             <QuestionCard
               question={activeQuestion}
@@ -948,7 +922,7 @@ export function App() {
                 showToast(`Filtrowanie: „${tag}”`);
               }}
             />
-          </>
+          </div>
         ) : hasActiveSearch ? (
           <div className="flex flex-col items-center gap-3 rounded-2xl border border-slate-800 bg-slate-900/60 p-8 text-center">
             <Search className="h-8 w-8 text-slate-500" />
