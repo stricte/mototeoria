@@ -4,6 +4,7 @@ import { File, Paths } from "expo-file-system";
 import * as Sharing from "expo-sharing";
 import { useState } from "react";
 import {
+  ActivityIndicator,
   Linking,
   Modal,
   Pressable,
@@ -52,6 +53,7 @@ export function ProgressModal({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
   const [isBusy, setIsBusy] = useState(false);
+  const [isExporting, setIsExporting] = useState(false);
 
   const accuracy =
     stats.answered > 0 ? Math.round((stats.correct / stats.answered) * 100) : 0;
@@ -60,13 +62,20 @@ export function ProgressModal({
     setErrorMessage(null);
     setStatusMessage(null);
     setIsBusy(true);
+    setIsExporting(true);
     try {
+      // Yield one frame so the button immediately paints the loading state before JSON.stringify
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+
       const { filename, json } = onBuildExportJson();
       const targetFile = new File(Paths.cache, filename);
       targetFile.create({ overwrite: true });
-      await targetFile.write(json);
 
-      const canShare = await Sharing.isAvailableAsync();
+      const [, canShare] = await Promise.all([
+        targetFile.write(json),
+        Sharing.isAvailableAsync(),
+      ]);
+
       if (!canShare) {
         setErrorMessage("Udostępnianie plików jest niedostępne na tym urządzeniu.");
         return;
@@ -83,6 +92,7 @@ export function ProgressModal({
         err instanceof Error ? err.message : "Nie udało się wyeksportować pliku JSON."
       );
     } finally {
+      setIsExporting(false);
       setIsBusy(false);
     }
   };
@@ -222,8 +232,17 @@ export function ProgressModal({
                   pressed && styles.pressed,
                 ]}
               >
-                <Ionicons name="download-outline" size={18} color={COLORS.bg} />
-                <Text style={styles.exportBtnText}>Eksportuj postęp (JSON)</Text>
+                {isExporting ? (
+                  <>
+                    <ActivityIndicator size="small" color={COLORS.bg} />
+                    <Text style={styles.exportBtnText}>Przygotowywanie pliku…</Text>
+                  </>
+                ) : (
+                  <>
+                    <Ionicons name="download-outline" size={18} color={COLORS.bg} />
+                    <Text style={styles.exportBtnText}>Eksportuj postęp (JSON)</Text>
+                  </>
+                )}
               </Pressable>
 
               <Pressable

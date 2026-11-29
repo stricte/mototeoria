@@ -708,7 +708,7 @@ function MotoTeoriaApp() {
     const dateStamp = new Date().toISOString().slice(0, 10);
     return {
       filename: `mototeoria-postep-${dateStamp}.json`,
-      json: JSON.stringify(payload, null, 2),
+      json: JSON.stringify(payload),
     };
   }, [catalogVersion, progressMap, session]);
 
