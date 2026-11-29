@@ -46,7 +46,7 @@ keytool -genkeypair -v -storetype PKCS12 `
 |---|---|
 | `ANDROID_KEYSTORE_BASE64` | Ciąg Base64 ze schowka (Krok B) |
 | `ANDROID_KEYSTORE_PASSWORD` | Hasło magazynu kluczy podane w `keytool` |
-| `ANDROID_KEY_ALIAS` | `mototeoria-upload` |
+| `ANDROID_KEYSTORE_ALIAS` | `mototeoria-upload` |
 | `ANDROID_KEY_PASSWORD` | Hasło klucza (zwykle takie samo jak `ANDROID_KEYSTORE_PASSWORD`) |
 
 ### Krok D — Zbuduj podpisany `.aab`

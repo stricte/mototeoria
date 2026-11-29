@@ -1,4 +1,4 @@
-const CACHE_NAME = "prawo-jazdy-a-shell-v3";
+const CACHE_NAME = "prawo-jazdy-a-shell-v4";
 const PRECACHE_URLS = [
   "/",
   "/manifest.webmanifest",
@@ -7,6 +7,14 @@ const PRECACHE_URLS = [
   "/icons/icon-192.png",
   "/icons/icon-512.png"
 ];
+
+function isCacheableStaticPath(pathname) {
+  return (
+    pathname.startsWith("/assets/") ||
+    pathname.startsWith("/icons/") ||
+    pathname === "/manifest.webmanifest"
+  );
+}
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -35,7 +43,7 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
-  // Never intercept /media/* (native HTTP Range streaming) or /polityka-prywatnosci (server-rendered static legal page)
+  // Never intercept /media/* or /polityka-prywatnosci (server-rendered static legal page)
   if (
     url.pathname.startsWith("/media/") ||
     url.pathname === "/polityka-prywatnosci" ||
@@ -49,7 +57,8 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(
       fetch(request)
         .then((response) => {
-          if (response.ok) {
+          const contentType = response.headers.get("content-type") || "";
+          if (response.ok && response.type === "basic" && contentType.includes("text/html")) {
             const copy = response.clone();
             caches.open(CACHE_NAME).then((cache) => cache.put("/", copy));
           }
@@ -69,7 +78,7 @@ self.addEventListener("fetch", (event) => {
       caches.match(request).then((cached) => {
         const networkFetch = fetch(request)
           .then((response) => {
-            if (response.ok) {
+            if (response.ok && response.type === "basic") {
               const copy = response.clone();
               caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
             }
@@ -79,6 +88,11 @@ self.addEventListener("fetch", (event) => {
         return cached || networkFetch;
       })
     );
+    return;
+  }
+
+  // Only cache allowlisted static app assets to avoid unbounded cache growth
+  if (!isCacheableStaticPath(url.pathname)) {
     return;
   }
 

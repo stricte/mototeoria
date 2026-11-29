@@ -9,7 +9,16 @@ export const OFFICIAL_SOURCE_URL = "https://www.gov.pl/web/infrastruktura/prawo-
 
 export function getMediaBaseUrl(): string {
   const configured = process.env.EXPO_PUBLIC_MEDIA_BASE_URL?.trim();
-  return configured && configured.length > 0 ? configured : DEFAULT_MEDIA_BASE_URL;
+  if (!configured) return DEFAULT_MEDIA_BASE_URL;
+  try {
+    const parsed = new URL(configured);
+    if (parsed.protocol === "https:") {
+      return configured;
+    }
+  } catch {
+    // Invalid URL falls back to default HTTPS CDN
+  }
+  return DEFAULT_MEDIA_BASE_URL;
 }
 
 export function resolveMobileMediaUrl(mediaPath: string | null): string | null {

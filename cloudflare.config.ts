@@ -8,13 +8,10 @@ export default defineConfig({
     entrypoint,
     assets: {
       notFoundHandling: "single-page-application",
-      runWorkerFirst: ["/media/*", "/polityka-prywatnosci", "/polityka-prywatnosci/"],
+      runWorkerFirst: ["/polityka-prywatnosci", "/polityka-prywatnosci/"],
     },
     env: {
       ASSETS: bindings.assets(),
-      MEDIA_BUCKET: bindings.r2({
-        name: "prawo-jazdy-a-media",
-      }),
     },
   },
 });

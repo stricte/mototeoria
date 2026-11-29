@@ -198,6 +198,7 @@ export function Header({
                 <input
                   ref={inputRef}
                   type="search"
+                  maxLength={120}
                   value={searchQuery}
                   onChange={(e) => onSearchQueryChange(e.target.value)}
                   onKeyDown={(e) => {

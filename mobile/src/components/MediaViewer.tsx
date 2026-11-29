@@ -64,7 +64,7 @@ function VideoPlayerBox({
       if (isReplacingRef.current && payload.status === "idle") return;
       setStatus(payload.status);
       if (payload.status === "error") {
-        setErrorMsg(payload.error?.message ?? "Nie udało się załadować filmu.");
+        setErrorMsg("Sprawdź połączenie z internetem i spróbuj ponownie.");
         setIsPlaying(false);
       } else {
         setErrorMsg(null);
@@ -124,13 +124,11 @@ function VideoPlayerBox({
           setStatus("readyToPlay");
         }
       })
-      .catch((err: unknown) => {
+      .catch(() => {
         if (cancelled) return;
         isReplacingRef.current = false;
         setStatus("error");
-        setErrorMsg(
-          err instanceof Error ? err.message : "Nie udało się załadować filmu."
-        );
+        setErrorMsg("Sprawdź połączenie z internetem i spróbuj ponownie.");
       });
 
     return () => {

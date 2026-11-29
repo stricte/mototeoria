@@ -203,6 +203,7 @@ export function Header({
                 ref={inputRef}
                 value={searchQuery}
                 onChangeText={onSearchQueryChange}
+                maxLength={120}
                 placeholder="Szukaj po temacie lub znaku (np. policjant, B-20)..."
                 placeholderTextColor={COLORS.textDim}
                 returnKeyType="search"

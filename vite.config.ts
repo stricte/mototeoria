@@ -18,6 +18,13 @@ function localMediaMiddleware(): Plugin {
         const urlPath = req.url.split("?")[0];
         if (!urlPath.startsWith("/media/")) return next();
 
+        if (req.method !== "GET" && req.method !== "HEAD") {
+          res.statusCode = 405;
+          res.setHeader("Allow", "GET, HEAD");
+          res.end("Method Not Allowed");
+          return;
+        }
+
         const relKey = urlPath.slice(1);
         if (!MEDIA_KEY_PATTERN.test(relKey)) {
           res.statusCode = 404;
@@ -39,6 +46,7 @@ function localMediaMiddleware(): Plugin {
 
         res.setHeader("Accept-Ranges", "bytes");
         res.setHeader("Content-Type", contentType);
+        res.setHeader("X-Content-Type-Options", "nosniff");
         res.setHeader("Cache-Control", "public, max-age=3600");
 
         if (req.method === "HEAD") {
@@ -47,6 +55,19 @@ function localMediaMiddleware(): Plugin {
           res.end();
           return;
         }
+
+        const pipeFile = (stream: fs.ReadStream) => {
+          stream.on("error", () => {
+            if (!res.headersSent) {
+              res.statusCode = 500;
+            }
+            res.end();
+          });
+          res.on("close", () => {
+            stream.destroy();
+          });
+          stream.pipe(res);
+        };
 
         if (rangeHeader) {
           const match = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader.trim());
@@ -68,13 +89,13 @@ function localMediaMiddleware(): Plugin {
           res.statusCode = 206;
           res.setHeader("Content-Range", `bytes ${start}-${end}/${total}`);
           res.setHeader("Content-Length", String(chunkSize));
-          fs.createReadStream(filePath, { start, end }).pipe(res);
+          pipeFile(fs.createReadStream(filePath, { start, end }));
           return;
         }
 
         res.statusCode = 200;
         res.setHeader("Content-Length", String(total));
-        fs.createReadStream(filePath).pipe(res);
+        pipeFile(fs.createReadStream(filePath));
       });
     },
   };

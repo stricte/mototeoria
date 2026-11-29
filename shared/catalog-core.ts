@@ -101,6 +101,22 @@ export function computeCatalogStats(
   };
 }
 
+export function isSafeMediaBaseUrl(baseUrl: string): boolean {
+  try {
+    const parsed = new URL(baseUrl);
+    if (parsed.protocol === "https:") return true;
+    if (
+      parsed.protocol === "http:" &&
+      (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1")
+    ) {
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 export function resolveMediaUrlWithBase(
   mediaPath: string | null,
   baseUrl?: string | null
@@ -109,6 +125,7 @@ export function resolveMediaUrlWithBase(
   const normalized = mediaPath.startsWith("/") ? mediaPath : `/${mediaPath}`;
   const trimmedBase = baseUrl?.trim();
   if (!trimmedBase) return normalized;
+  if (!isSafeMediaBaseUrl(trimmedBase)) return normalized;
   return `${trimmedBase.replace(/\/+$/, "")}${normalized}`;
 }
 
@@ -135,7 +152,14 @@ const PL_DATE_TIME_FORMATTER = new Intl.DateTimeFormat("pl-PL", {
 });
 
 export function formatTimestampPl(timestamp: number): string {
-  return PL_DATE_TIME_FORMATTER.format(new Date(timestamp));
+  if (!Number.isFinite(timestamp)) return "—";
+  const date = new Date(timestamp);
+  if (Number.isNaN(date.getTime())) return "—";
+  try {
+    return PL_DATE_TIME_FORMATTER.format(date);
+  } catch {
+    return "—";
+  }
 }
 
 export const FILTER_LABELS: Record<FilterMode, string> = {

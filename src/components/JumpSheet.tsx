@@ -196,6 +196,7 @@ export function JumpSheet({
               <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-500" />
               <input
                 type="search"
+                maxLength={120}
                 value={searchInput}
                 onChange={(e) => {
                   setSearchInput(e.target.value);

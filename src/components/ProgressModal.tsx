@@ -1,6 +1,7 @@
 import { Download, HardDrive, Trash2, Upload, X } from "lucide-react";
 import { useRef, useState } from "react";
 import { formatTimestampPl } from "../lib/catalog";
+import { MAX_IMPORT_FILE_BYTES } from "../lib/db";
 import type { CatalogStats, ProgressExportV1, QuestionProgress } from "../types";
 
 interface ProgressModalProps {
@@ -45,6 +46,9 @@ export function ProgressModal({
     if (!file) return;
 
     try {
+      if (file.size > MAX_IMPORT_FILE_BYTES) {
+        throw new Error("Wybrany plik jest zbyt duży (maksymalnie 2 MB).");
+      }
       const text = await file.text();
       const parsed = onParseImport(text);
       setPendingImport(parsed);
@@ -272,7 +276,7 @@ export function ProgressModal({
             <a
               href="/polityka-prywatnosci"
               target="_blank"
-              rel="noreferrer"
+              rel="noopener noreferrer"
               className="text-slate-400 underline decoration-slate-700 underline-offset-2 hover:text-slate-200"
             >
               Polityka prywatności

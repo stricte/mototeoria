@@ -311,6 +311,7 @@ export function JumpSheet({
             <TextInput
               value={searchInput}
               onChangeText={setSearchInput}
+              maxLength={120}
               placeholder="Szukaj po temacie, znaku, treści lub numerze..."
               placeholderTextColor={COLORS.textDim}
               autoCapitalize="none"

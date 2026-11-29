@@ -3,7 +3,9 @@ import * as Haptics from "expo-haptics";
 import { Image as ExpoImage } from "expo-image";
 import { StatusBar } from "expo-status-bar";
 import {
+  Component,
   type ComponentRef,
+  type ReactNode,
   useCallback,
   useDeferredValue,
   useEffect,
@@ -952,10 +954,45 @@ function MotoTeoriaApp() {
   );
 }
 
+class AppErrorBoundary extends Component<
+  { children: ReactNode },
+  { hasError: boolean }
+> {
+  state = { hasError: false };
+
+  static getDerivedStateFromError() {
+    return { hasError: true };
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <SafeAreaView style={styles.centeredScreen}>
+          <StatusBar style="light" />
+          <Ionicons name="alert-circle-outline" size={36} color={COLORS.roseLight} />
+          <Text style={styles.errorTitle}>Wystąpił nieoczekiwany błąd</Text>
+          <Text style={styles.errorBody}>
+            Twój zapisany postęp w bazie SQLite jest bezpieczny. Uruchom ekran ponownie.
+          </Text>
+          <Pressable
+            onPress={() => this.setState({ hasError: false })}
+            style={({ pressed }) => [styles.primaryBtn, pressed && styles.pressed]}
+          >
+            <Text style={styles.primaryBtnText}>Spróbuj ponownie</Text>
+          </Pressable>
+        </SafeAreaView>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 export default function App() {
   return (
     <SafeAreaProvider>
-      <MotoTeoriaApp />
+      <AppErrorBoundary>
+        <MotoTeoriaApp />
+      </AppErrorBoundary>
     </SafeAreaProvider>
   );
 }

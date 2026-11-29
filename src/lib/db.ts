@@ -15,6 +15,9 @@ import {
 } from "../../shared/progress-core";
 
 export {
+  MAX_IMPORT_FILE_BYTES,
+  MAX_IMPORT_PROGRESS_ITEMS,
+  MAX_SEARCH_QUERY_LENGTH,
   VALID_FILTERS,
   applyAnswerToProgress,
   buildExportPayload,

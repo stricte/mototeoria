@@ -3,6 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 
 const BUCKET_NAME = process.env.R2_BUCKET_NAME || "prawo-jazdy-a-media";
+const SAFE_BUCKET_RE = /^[a-z0-9][a-z0-9-]{1,62}$/;
+const SAFE_MEDIA_FILENAME_RE = /^[a-f0-9]+\.(mp4|jpg)$/i;
 const CONCURRENCY = Number(process.env.UPLOAD_CONCURRENCY || 6);
 const MEDIA_DIR = path.resolve("local-media", "media");
 const MANIFEST_PATH = path.resolve(".r2-uploaded.json");
@@ -37,7 +39,7 @@ function runCfUpload(objectKey, filePath, contentType) {
     ];
     if (DRY_RUN) args.push("--dry-run");
 
-    const child = spawn("cf.cmd", args, {
+    const child = spawn(process.platform === "win32" ? "cf.cmd" : "cf", args, {
       stdio: ["ignore", "pipe", "pipe"],
       shell: process.platform === "win32",
     });
@@ -55,6 +57,11 @@ function runCfUpload(objectKey, filePath, contentType) {
 }
 
 async function main() {
+  if (!SAFE_BUCKET_RE.test(BUCKET_NAME)) {
+    console.error(`Invalid R2_BUCKET_NAME: ${BUCKET_NAME}`);
+    process.exit(1);
+  }
+
   if (!fs.existsSync(MEDIA_DIR)) {
     console.error(`Missing media directory: ${MEDIA_DIR}`);
     process.exit(1);
@@ -62,7 +69,7 @@ async function main() {
 
   const files = fs
     .readdirSync(MEDIA_DIR)
-    .filter((f) => /\.(mp4|jpg)$/i.test(f))
+    .filter((f) => SAFE_MEDIA_FILENAME_RE.test(f))
     .sort();
 
   const manifest = loadManifest();

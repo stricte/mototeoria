@@ -1,4 +1,4 @@
-export const PRIVACY_POLICY_UPDATED_AT = "28 listopada 2026 r.";
+export const PRIVACY_POLICY_UPDATED_AT = "29 listopada 2026 r.";
 
 export const PRIVACY_POLICY_HTML = `<!doctype html>
 <html lang="pl">
@@ -150,11 +150,12 @@ export const PRIVACY_POLICY_HTML = `<!doctype html>
       <h2>3. Połączenia sieciowe i podmioty trzecie</h2>
       <ul>
         <li>
-          <strong>Cloudflare (hosting mediów):</strong> aplikacja łączy się przez szyfrowane połączenie HTTPS
-          z serwerem <code>mototeoria.softica.pl</code> (infrastruktura Cloudflare) wyłącznie w celu
-          pobierania publicznych zdjęć i filmów przypisanych do pytań egzaminacyjnych. W ramach standardowej
-          komunikacji internetowej (HTTP/CDN) infrastruktura Cloudflare technicznie przetwarza adres IP
-          urządzenia oraz podstawowe nagłówki żądania w celu dostarczenia plików i ochrony przed nadużyciami.
+          <strong>Cloudflare (hosting aplikacji i mediów):</strong> aplikacja łączy się przez szyfrowane
+          połączenie HTTPS z domenami <code>mototeoria-media.softica.pl</code> (Cloudflare R2 CDN) oraz
+          <code>mototeoria.softica.pl</code> wyłącznie w celu pobierania plików aplikacji oraz publicznych
+          zdjęć i filmów przypisanych do pytań egzaminacyjnych. W ramach standardowej komunikacji
+          internetowej (HTTP/CDN) infrastruktura Cloudflare technicznie przetwarza adres IP urządzenia
+          oraz podstawowe nagłówki żądania w celu dostarczenia plików i ochrony przed nadużyciami.
         </li>
         <li>
           <strong>Google Play (Android Vitals):</strong> w przypadku aplikacji pobranej ze sklepu Google Play,

@@ -15,6 +15,7 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { formatTimestampPl } from "../../../shared/catalog-core";
+import { MAX_IMPORT_FILE_BYTES } from "../../../shared/progress-core";
 import type { CatalogStats, ProgressExportV1, QuestionProgress } from "../../../shared/types";
 import {
   APP_DISPLAY_NAME,
@@ -100,6 +101,7 @@ export function ProgressModal({
   const handlePickImportFile = async () => {
     setErrorMessage(null);
     setStatusMessage(null);
+    let tempFile: File | null = null;
     try {
       const result = await DocumentPicker.getDocumentAsync({
         type: ["application/json", "text/plain", "*/*"],
@@ -109,13 +111,27 @@ export function ProgressModal({
 
       if (result.canceled || !result.assets?.[0]) return;
 
-      const selectedFile = new File(result.assets[0].uri);
-      const text = await selectedFile.text();
+      const asset = result.assets[0];
+      tempFile = new File(asset.uri);
+      const fileSize = typeof asset.size === "number" ? asset.size : tempFile.size;
+      if (typeof fileSize === "number" && fileSize > MAX_IMPORT_FILE_BYTES) {
+        throw new Error("Wybrany plik jest zbyt duży (maksymalnie 2 MB).");
+      }
+
+      const text = await tempFile.text();
       const parsed = onParseImport(text);
       setPendingImport(parsed);
     } catch (err) {
       setPendingImport(null);
       setErrorMessage(err instanceof Error ? err.message : "Błąd odczytu pliku JSON.");
+    } finally {
+      if (tempFile) {
+        try {
+          tempFile.delete();
+        } catch {
+          // Ignore cleanup errors for temporary cache files
+        }
+      }
     }
   };
 

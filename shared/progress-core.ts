@@ -5,6 +5,43 @@ import type {
   SessionState,
 } from "./types";
 
+export const MAX_IMPORT_FILE_BYTES = 2 * 1024 * 1024; // 2 MB
+export const MAX_IMPORT_PROGRESS_ITEMS = 5_000;
+export const MAX_SEARCH_QUERY_LENGTH = 120;
+const MAX_VALID_TIMESTAMP = 4_102_444_800_000; // 2100-01-01T00:00:00Z
+const MAX_COUNTER_VALUE = 1_000_000;
+const SAFE_ID_PATTERN = /^[a-zA-Z0-9_-]{1,32}$/;
+
+function sanitizeTimestamp(raw: unknown): number | null {
+  if (typeof raw !== "number" || !Number.isFinite(raw)) return null;
+  const rounded = Math.trunc(raw);
+  if (rounded < 0 || rounded > MAX_VALID_TIMESTAMP) return null;
+  return rounded;
+}
+
+function sanitizeCounter(raw: unknown): number {
+  if (typeof raw !== "number" || !Number.isFinite(raw) || raw < 0) return 0;
+  return Math.min(Math.floor(raw), MAX_COUNTER_VALUE);
+}
+
+function sanitizeIdentifier(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  return SAFE_ID_PATTERN.test(trimmed) ? trimmed : null;
+}
+
+function sanitizeAnswerChoice(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (trimmed.length === 0 || trimmed.length > 32) return null;
+  return trimmed;
+}
+
+function sanitizeSearchQuery(raw: unknown): string {
+  if (typeof raw !== "string") return "";
+  return raw.slice(0, MAX_SEARCH_QUERY_LENGTH);
+}
+
 export const VALID_FILTERS: ReadonlySet<FilterMode> = new Set([
   "all",
   "unanswered",
@@ -35,8 +72,9 @@ export function normalizeStoredSession(
   const lastByFilter: Partial<Record<FilterMode, string>> = {};
   if (stored.lastByFilter && typeof stored.lastByFilter === "object") {
     for (const [k, v] of Object.entries(stored.lastByFilter as Record<string, unknown>)) {
-      if (VALID_FILTERS.has(k as FilterMode) && typeof v === "string") {
-        lastByFilter[k as FilterMode] = v;
+      const safeId = sanitizeIdentifier(v);
+      if (VALID_FILTERS.has(k as FilterMode) && safeId) {
+        lastByFilter[k as FilterMode] = safeId;
       }
     }
   }
@@ -46,13 +84,11 @@ export function normalizeStoredSession(
     activeFilter: VALID_FILTERS.has(stored.activeFilter as FilterMode)
       ? (stored.activeFilter as FilterMode)
       : "all",
-    currentQuestionId:
-      typeof stored.currentQuestionId === "string" ? stored.currentQuestionId : null,
+    currentQuestionId: sanitizeIdentifier(stored.currentQuestionId),
     lastByFilter,
-    searchQuery: typeof stored.searchQuery === "string" ? stored.searchQuery : "",
-    searchQuestionId:
-      typeof stored.searchQuestionId === "string" ? stored.searchQuestionId : null,
-    updatedAt: typeof stored.updatedAt === "number" ? stored.updatedAt : now,
+    searchQuery: sanitizeSearchQuery(stored.searchQuery),
+    searchQuestionId: sanitizeIdentifier(stored.searchQuestionId),
+    updatedAt: sanitizeTimestamp(stored.updatedAt) ?? now,
   };
 }
 
@@ -145,24 +181,29 @@ export function sanitizeProgressItem(raw: unknown): QuestionProgress {
     throw new Error("Nieprawidłowy wpis postępu w pliku.");
   }
   const r = raw as Record<string, unknown>;
-  if (typeof r.questionId !== "string" || r.questionId.trim() === "") {
-    throw new Error("Brak identyfikatora pytania w pliku importu.");
+  const questionId = sanitizeIdentifier(r.questionId);
+  if (!questionId) {
+    throw new Error("Nieprawidłowy lub brakujący identyfikator pytania w pliku importu.");
   }
   return {
-    questionId: r.questionId,
-    lastAnswer: typeof r.lastAnswer === "string" ? r.lastAnswer : null,
+    questionId,
+    lastAnswer: sanitizeAnswerChoice(r.lastAnswer),
     isCorrect: typeof r.isCorrect === "boolean" ? r.isCorrect : null,
-    answeredAt: typeof r.answeredAt === "number" ? r.answeredAt : null,
-    firstAnsweredAt: typeof r.firstAnsweredAt === "number" ? r.firstAnsweredAt : null,
-    attempts: typeof r.attempts === "number" && r.attempts >= 0 ? r.attempts : 0,
-    wrongCount: typeof r.wrongCount === "number" && r.wrongCount >= 0 ? r.wrongCount : 0,
+    answeredAt: sanitizeTimestamp(r.answeredAt),
+    firstAnsweredAt: sanitizeTimestamp(r.firstAnsweredAt),
+    attempts: sanitizeCounter(r.attempts),
+    wrongCount: sanitizeCounter(r.wrongCount),
     needsReview: Boolean(r.needsReview),
     needsExplanation: Boolean(r.needsExplanation),
-    updatedAt: typeof r.updatedAt === "number" ? r.updatedAt : Date.now(),
+    updatedAt: sanitizeTimestamp(r.updatedAt) ?? Date.now(),
   };
 }
 
 export function parseAndValidateExport(jsonText: string): ProgressExportV1 {
+  if (typeof jsonText !== "string" || jsonText.length > MAX_IMPORT_FILE_BYTES) {
+    throw new Error("Plik importu jest zbyt duży (maksymalnie 2 MB).");
+  }
+
   let parsed: unknown;
   try {
     parsed = JSON.parse(jsonText);
@@ -170,7 +211,7 @@ export function parseAndValidateExport(jsonText: string): ProgressExportV1 {
     throw new Error("Wybrany plik nie jest poprawnym dokumentem JSON.");
   }
 
-  if (!parsed || typeof parsed !== "object") {
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
     throw new Error("Nieprawidłowa struktura pliku eksportu.");
   }
 
@@ -183,17 +224,28 @@ export function parseAndValidateExport(jsonText: string): ProgressExportV1 {
     throw new Error("Brak listy postępu w pliku importu.");
   }
 
-  const rawSession = (obj.session && typeof obj.session === "object"
+  if (obj.progress.length > MAX_IMPORT_PROGRESS_ITEMS) {
+    throw new Error(
+      `Plik importu zawiera zbyt wiele wpisów (maksymalnie ${MAX_IMPORT_PROGRESS_ITEMS}).`
+    );
+  }
+
+  const rawSession = (obj.session && typeof obj.session === "object" && !Array.isArray(obj.session)
     ? obj.session
     : {}) as Partial<SessionState>;
 
   const normalizedSession = normalizeStoredSession(rawSession);
   const { key: _omitKey, ...sessionWithoutKey } = normalizedSession;
 
+  const catalogVersion =
+    typeof obj.catalogVersion === "string" && obj.catalogVersion.trim().length > 0
+      ? obj.catalogVersion.trim().slice(0, 64)
+      : "unknown";
+
   return {
     schemaVersion: 1,
-    exportedAt: typeof obj.exportedAt === "number" ? obj.exportedAt : Date.now(),
-    catalogVersion: typeof obj.catalogVersion === "string" ? obj.catalogVersion : "unknown",
+    exportedAt: sanitizeTimestamp(obj.exportedAt) ?? Date.now(),
+    catalogVersion,
     session: sessionWithoutKey,
     progress: obj.progress.map(sanitizeProgressItem),
   };
