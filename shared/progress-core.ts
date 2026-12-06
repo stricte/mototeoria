@@ -1,9 +1,11 @@
 import type {
+  ExamHistoryEntry,
   FilterMode,
   ProgressExportV1,
   QuestionProgress,
   SessionState,
 } from "./types";
+import { sanitizeExamHistoryList } from "./exam-core";
 
 export const MAX_IMPORT_FILE_BYTES = 2 * 1024 * 1024; // 2 MB
 export const MAX_IMPORT_PROGRESS_ITEMS = 5_000;
@@ -162,10 +164,11 @@ export function buildExportPayload(
   session: SessionState,
   progressMap: Map<string, QuestionProgress>,
   catalogVersion: string,
-  now = Date.now()
+  now = Date.now(),
+  examHistory: ExamHistoryEntry[] = []
 ): ProgressExportV1 {
   const { key: _omitKey, ...sessionWithoutKey } = session;
-  return {
+  const payload: ProgressExportV1 = {
     schemaVersion: 1,
     exportedAt: now,
     catalogVersion,
@@ -174,6 +177,10 @@ export function buildExportPayload(
       a.questionId.localeCompare(b.questionId, "en", { numeric: true })
     ),
   };
+  if (examHistory.length > 0) {
+    payload.examHistory = sanitizeExamHistoryList(examHistory);
+  }
+  return payload;
 }
 
 export function sanitizeProgressItem(raw: unknown): QuestionProgress {
@@ -242,12 +249,16 @@ export function parseAndValidateExport(jsonText: string): ProgressExportV1 {
       ? obj.catalogVersion.trim().slice(0, 64)
       : "unknown";
 
+  const examHistory =
+    obj.examHistory !== undefined ? sanitizeExamHistoryList(obj.examHistory) : [];
+
   return {
     schemaVersion: 1,
     exportedAt: sanitizeTimestamp(obj.exportedAt) ?? Date.now(),
     catalogVersion,
     session: sessionWithoutKey,
     progress: obj.progress.map(sanitizeProgressItem),
+    ...(examHistory.length > 0 ? { examHistory } : {}),
   };
 }
 

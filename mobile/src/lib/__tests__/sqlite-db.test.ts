@@ -280,4 +280,70 @@ describe("mobile sqlite-db (real SQLite)", () => {
     // Brand new item #1199 persisted accurately
     expect(reloadedAfterMerge.get("1199")?.lastAnswer).toBe("N");
   });
+
+  it("persists exam_history, supports markManyNeedsReview, and round-trips examHistory in backup merge/replace", async () => {
+    const exam1 = {
+      id: "exam_m1",
+      startedAt: 1_000,
+      finishedAt: 2_000,
+      durationMs: 1_000,
+      score: 3,
+      maxScore: 3,
+      passThreshold: 68,
+      passed: false,
+      finishReason: "completed" as const,
+      basicScore: 3,
+      basicMaxScore: 3,
+      basicCorrect: 1,
+      basicTotal: 1,
+      specialistScore: 0,
+      specialistMaxScore: 0,
+      specialistCorrect: 0,
+      specialistTotal: 0,
+      answers: [
+        {
+          questionId: "99",
+          section: "podstawowy" as const,
+          points: 3,
+          selectedChoice: "T",
+          correctAnswer: "T",
+          isCorrect: true,
+          earnedPoints: 3,
+          timedOut: false,
+        },
+      ],
+    };
+
+    const saved = await store.saveExamHistoryEntry(exam1);
+    expect(saved).toHaveLength(1);
+    expect(saved[0].id).toBe("exam_m1");
+
+    // Batch mark needsReview without setting lastAnswer
+    await store.markManyNeedsReview(["99", "201", "99"], 3_000);
+    const p99 = await store.getProgress("99");
+    const p201 = await store.getProgress("201");
+    expect(p99?.needsReview).toBe(true);
+    expect(p99?.lastAnswer).toBeNull();
+    expect(p201?.needsReview).toBe(true);
+
+    // Export and import (merge & replace)
+    const session = await store.getSession();
+    const map = await store.getAllProgress();
+    const exported = JSON.stringify(
+      buildExportPayload(session, map, "07.2026", 4_000, saved)
+    );
+    const parsed = parseAndValidateExport(exported);
+    expect(parsed.examHistory).toHaveLength(1);
+
+    const exam2 = { ...exam1, id: "exam_m2", finishedAt: 5_000 };
+    await store.saveExamHistoryEntry(exam2);
+    const merged = await store.importProgressPayload(parsed, "merge");
+    expect(merged.examHistory.map((e) => e.id)).toEqual(["exam_m2", "exam_m1"]);
+
+    const replaced = await store.importProgressPayload(parsed, "replace");
+    expect(replaced.examHistory.map((e) => e.id)).toEqual(["exam_m1"]);
+
+    const afterDelete = await store.deleteExamHistoryEntry("exam_m1");
+    expect(afterDelete).toHaveLength(0);
+  });
 });

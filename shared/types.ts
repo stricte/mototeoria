@@ -63,12 +63,47 @@ export interface SessionState {
   updatedAt: number;
 }
 
+export type ExamFinishReason = "completed" | "time_expired" | "ended_early";
+
+export interface ExamQuestionAnswer {
+  questionId: string;
+  section: QuestionSection;
+  points: number;
+  selectedChoice: string | null;
+  correctAnswer: string;
+  isCorrect: boolean;
+  earnedPoints: number;
+  timedOut: boolean;
+}
+
+export interface ExamHistoryEntry {
+  id: string;
+  startedAt: number;
+  finishedAt: number;
+  durationMs: number;
+  score: number;
+  maxScore: number;
+  passThreshold: number;
+  passed: boolean;
+  finishReason: ExamFinishReason;
+  basicScore: number;
+  basicMaxScore: number;
+  basicCorrect: number;
+  basicTotal: number;
+  specialistScore: number;
+  specialistMaxScore: number;
+  specialistCorrect: number;
+  specialistTotal: number;
+  answers: ExamQuestionAnswer[];
+}
+
 export interface ProgressExportV1 {
   schemaVersion: 1;
   exportedAt: number;
   catalogVersion: string;
   session: Omit<SessionState, "key">;
   progress: QuestionProgress[];
+  examHistory?: ExamHistoryEntry[];
 }
 
 export interface CatalogStats {

@@ -1,4 +1,4 @@
-import { BarChart3, History, Search, X } from "lucide-react";
+import { BarChart3, GraduationCap, History, Search, X } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { FILTER_LABELS } from "../lib/catalog";
 import type { SuggestedTopic } from "../lib/search";
@@ -8,6 +8,7 @@ interface HeaderProps {
   activeFilter: FilterMode;
   stats: CatalogStats;
   onSelectFilter: (filter: FilterMode) => void;
+  onOpenExam: () => void;
   onOpenStats: () => void;
   recentResumeQuestionId: string | null;
   onJumpToRecent: () => void;
@@ -49,6 +50,7 @@ export function Header({
   activeFilter,
   stats,
   onSelectFilter,
+  onOpenExam,
   onOpenStats,
   recentResumeQuestionId,
   onJumpToRecent,
@@ -118,6 +120,16 @@ export function Header({
 
             <button
               type="button"
+              onClick={onOpenExam}
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-amber-500/15 px-2.5 py-1.5 text-xs font-semibold text-amber-300 ring-1 ring-amber-500/35 transition active:scale-95 hover:bg-amber-500/25"
+              aria-label="Otwórz tryb egzaminu państwowego"
+            >
+              <GraduationCap className="h-4 w-4 text-amber-400" />
+              <span>Egzamin</span>
+            </button>
+
+            <button
+              type="button"
               onClick={handleToggleSearch}
               aria-expanded={showSearchPanel}
               aria-label="Szukaj pytań po słowach kluczowych"
@@ -145,7 +157,7 @@ export function Header({
               aria-label="Statystyki i kopia zapasowa"
             >
               <BarChart3 className="h-4 w-4 text-amber-400" />
-              <span>Postęp</span>
+              <span className="hidden sm:inline">Postęp</span>
             </button>
           </div>
         </div>
