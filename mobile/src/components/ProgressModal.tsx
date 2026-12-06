@@ -30,6 +30,8 @@ interface ProgressModalProps {
   onClose: () => void;
   catalogVersion: string;
   stats: CatalogStats;
+  examHistoryCount?: number;
+  examPassedCount?: number;
   recentProgress: QuestionProgress | null;
   onBuildExportJson: () => { filename: string; json: string };
   onParseImport: (text: string) => ProgressExportV1;
@@ -42,6 +44,8 @@ export function ProgressModal({
   onClose,
   catalogVersion,
   stats,
+  examHistoryCount = 0,
+  examPassedCount = 0,
   recentProgress,
   onBuildExportJson,
   onParseImport,
@@ -220,6 +224,17 @@ export function ProgressModal({
             </View>
           </View>
 
+          {examHistoryCount > 0 ? (
+            <View style={styles.storageBox}>
+              <View style={styles.storageRow}>
+                <Ionicons name="school-outline" size={16} color={COLORS.amberLight} />
+                <Text style={styles.storageText}>
+                  Ukończone egzaminy: {examHistoryCount} (zdane: {examPassedCount})
+                </Text>
+              </View>
+            </View>
+          ) : null}
+
           <View style={styles.storageBox}>
             <View style={styles.storageRow}>
               <Ionicons name="hardware-chip-outline" size={16} color={COLORS.emeraldLight} />
@@ -278,8 +293,11 @@ export function ProgressModal({
             {pendingImport ? (
               <View style={styles.pendingBox}>
                 <Text style={styles.pendingTitle}>
-                  Gotowy plik: {pendingImport.progress.length} pytań (eksport:{" "}
-                  {formatTimestampPl(pendingImport.exportedAt)}).
+                  Gotowy plik: {pendingImport.progress.length} pytań
+                  {pendingImport.examHistory?.length
+                    ? `, ${pendingImport.examHistory.length} egzaminów`
+                    : ""}{" "}
+                  (eksport: {formatTimestampPl(pendingImport.exportedAt)}).
                 </Text>
 
                 <View style={styles.modeRow}>

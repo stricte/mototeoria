@@ -18,6 +18,7 @@ interface HeaderProps {
   activeFilter: FilterMode;
   stats: CatalogStats;
   onSelectFilter: (filter: FilterMode) => void;
+  onOpenExam: () => void;
   onOpenStats: () => void;
   recentResumeQuestionId: string | null;
   onJumpToRecent: () => void;
@@ -59,6 +60,7 @@ export function Header({
   activeFilter,
   stats,
   onSelectFilter,
+  onOpenExam,
   onOpenStats,
   recentResumeQuestionId,
   onJumpToRecent,
@@ -130,6 +132,19 @@ export function Header({
           )}
 
           <Pressable
+            onPress={onOpenExam}
+            style={({ pressed }) => [
+              styles.actionBtn,
+              styles.actionBtnAmber,
+              pressed && styles.pressed,
+            ]}
+            accessibilityLabel="Otwórz tryb egzaminu państwowego"
+          >
+            <Ionicons name="school-outline" size={16} color={COLORS.amberLight} />
+            <Text style={styles.examBtnText}>Egzamin</Text>
+          </Pressable>
+
+          <Pressable
             onPress={handleToggleSearch}
             style={({ pressed }) => [
               styles.actionBtn,
@@ -153,7 +168,6 @@ export function Header({
             accessibilityLabel="Postęp nauki i kopia zapasowa"
           >
             <Ionicons name="stats-chart-outline" size={16} color={COLORS.amberLight} />
-            <Text style={styles.actionBtnText}>Postęp</Text>
           </Pressable>
         </View>
       </View>
@@ -358,6 +372,11 @@ const styles = StyleSheet.create({
     color: COLORS.textSecondary,
     fontSize: 12,
     fontWeight: "600",
+  },
+  examBtnText: {
+    color: COLORS.amberLight,
+    fontSize: 12,
+    fontWeight: "700",
   },
   matchPill: {
     backgroundColor: "rgba(245, 158, 11, 0.3)",

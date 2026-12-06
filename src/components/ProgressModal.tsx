@@ -8,6 +8,8 @@ interface ProgressModalProps {
   isOpen: boolean;
   onClose: () => void;
   stats: CatalogStats;
+  examHistoryCount?: number;
+  examPassedCount?: number;
   recentProgress: QuestionProgress | null;
   storagePersisted: boolean;
   onExport: () => void;
@@ -20,6 +22,8 @@ export function ProgressModal({
   isOpen,
   onClose,
   stats,
+  examHistoryCount = 0,
+  examPassedCount = 0,
   recentProgress,
   storagePersisted,
   onExport,
@@ -121,6 +125,15 @@ export function ProgressModal({
             </div>
           </div>
 
+          {examHistoryCount > 0 && (
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-900/60 px-3 py-2 text-xs text-slate-300">
+              <span>Ukończone egzaminy próbne</span>
+              <span className="font-semibold text-slate-100">
+                {examHistoryCount} (zdane: {examPassedCount})
+              </span>
+            </div>
+          )}
+
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-900/50 px-3 py-2 text-xs text-slate-300">
             <span className="inline-flex items-center gap-1.5">
               <HardDrive className="h-4 w-4 text-emerald-400" />
@@ -146,7 +159,7 @@ export function ProgressModal({
                 type="button"
                 onClick={() => {
                   onExport();
-                  setStatusMessage("Wyeksportowano plik JSON z postępem.");
+                  setStatusMessage("Wyeksportowano plik JSON z postępem i historią egzaminów.");
                   setErrorMessage(null);
                 }}
                 className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-amber-500 px-3 py-2 text-xs font-semibold text-slate-950 transition active:scale-95 hover:bg-amber-400"
@@ -176,8 +189,11 @@ export function ProgressModal({
             {pendingImport && (
               <div className="space-y-2.5 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs">
                 <p className="font-medium text-amber-100">
-                  Gotowy plik do importu: {pendingImport.progress.length} pytań (eksport:{" "}
-                  {formatTimestampPl(pendingImport.exportedAt)}).
+                  Gotowy plik do importu: {pendingImport.progress.length} pytań
+                  {pendingImport.examHistory?.length
+                    ? `, ${pendingImport.examHistory.length} egzaminów`
+                    : ""}{" "}
+                  (eksport: {formatTimestampPl(pendingImport.exportedAt)}).
                 </p>
 
                 <div className="flex gap-2">

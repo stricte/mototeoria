@@ -1,9 +1,15 @@
 import { openDB, type DBSchema, type IDBPDatabase } from "idb";
 import type {
+  ExamHistoryEntry,
   ProgressExportV1,
   QuestionProgress,
   SessionState,
 } from "../types";
+import {
+  MAX_EXAM_HISTORY_ITEMS,
+  mergeExamHistory,
+  sanitizeExamHistoryList,
+} from "../../shared/exam-core";
 import {
   applyAnswerToProgress,
   clearAnswerFromProgress,
@@ -33,7 +39,7 @@ export {
 } from "../../shared/progress-core";
 
 export const DB_NAME = "prawo-jazdy-a-db";
-export const DB_VERSION = 1;
+export const DB_VERSION = 2;
 
 interface PrawoJazdyDB extends DBSchema {
   progress: {
@@ -43,6 +49,10 @@ interface PrawoJazdyDB extends DBSchema {
   meta: {
     key: string;
     value: SessionState;
+  };
+  examHistory: {
+    key: string;
+    value: ExamHistoryEntry;
   };
 }
 
@@ -54,6 +64,9 @@ export async function openAppDb(): Promise<IDBPDatabase<PrawoJazdyDB>> {
       }
       if (!db.objectStoreNames.contains("meta")) {
         db.createObjectStore("meta", { keyPath: "key" });
+      }
+      if (!db.objectStoreNames.contains("examHistory")) {
+        db.createObjectStore("examHistory", { keyPath: "id" });
       }
     },
   });
@@ -153,6 +166,34 @@ export async function setNeedsReview(
   }
 }
 
+export async function markManyNeedsReview(
+  questionIds: string[],
+  now = Date.now()
+): Promise<QuestionProgress[]> {
+  const uniqueIds = Array.from(new Set(questionIds.filter((id) => id.trim().length > 0)));
+  if (uniqueIds.length === 0) return [];
+
+  const db = await openAppDb();
+  try {
+    const tx = db.transaction("progress", "readwrite");
+    const updatedItems: QuestionProgress[] = [];
+    for (const questionId of uniqueIds) {
+      const existing = (await tx.store.get(questionId)) ?? createEmptyProgress(questionId, now);
+      const updated: QuestionProgress = {
+        ...existing,
+        needsReview: true,
+        updatedAt: now,
+      };
+      await tx.store.put(updated);
+      updatedItems.push(updated);
+    }
+    await tx.done;
+    return updatedItems;
+  } finally {
+    db.close();
+  }
+}
+
 export async function setNeedsExplanation(
   questionId: string,
   needsExplanation: boolean,
@@ -170,6 +211,49 @@ export async function setNeedsExplanation(
     await tx.store.put(updated);
     await tx.done;
     return updated;
+  } finally {
+    db.close();
+  }
+}
+
+export async function getAllExamHistory(): Promise<ExamHistoryEntry[]> {
+  const db = await openAppDb();
+  try {
+    const rows = await db.getAll("examHistory");
+    return sanitizeExamHistoryList(rows);
+  } finally {
+    db.close();
+  }
+}
+
+export async function saveExamHistoryEntry(
+  entry: ExamHistoryEntry
+): Promise<ExamHistoryEntry[]> {
+  const db = await openAppDb();
+  try {
+    const tx = db.transaction("examHistory", "readwrite");
+    await tx.store.put(entry);
+    const all = sanitizeExamHistoryList(await tx.store.getAll());
+    if (all.length > MAX_EXAM_HISTORY_ITEMS) {
+      for (const stale of all.slice(MAX_EXAM_HISTORY_ITEMS)) {
+        await tx.store.delete(stale.id);
+      }
+    }
+    await tx.done;
+    return all.slice(0, MAX_EXAM_HISTORY_ITEMS);
+  } finally {
+    db.close();
+  }
+}
+
+export async function deleteExamHistoryEntry(id: string): Promise<ExamHistoryEntry[]> {
+  const db = await openAppDb();
+  try {
+    const tx = db.transaction("examHistory", "readwrite");
+    await tx.store.delete(id);
+    const remaining = sanitizeExamHistoryList(await tx.store.getAll());
+    await tx.done;
+    return remaining;
   } finally {
     db.close();
   }
@@ -204,14 +288,20 @@ export async function saveSession(session: SessionState): Promise<void> {
 export async function importProgressPayload(
   payload: ProgressExportV1,
   mode: "replace" | "merge"
-): Promise<{ progressMap: Map<string, QuestionProgress>; session: SessionState }> {
+): Promise<{
+  progressMap: Map<string, QuestionProgress>;
+  session: SessionState;
+  examHistory: ExamHistoryEntry[];
+}> {
   const db = await openAppDb();
   try {
-    const tx = db.transaction(["progress", "meta"], "readwrite");
+    const tx = db.transaction(["progress", "meta", "examHistory"], "readwrite");
     const progressStore = tx.objectStore("progress");
     const metaStore = tx.objectStore("meta");
+    const examStore = tx.objectStore("examHistory");
 
     const nextMap = new Map<string, QuestionProgress>();
+    const incomingExams = sanitizeExamHistoryList(payload.examHistory ?? []);
 
     if (mode === "replace") {
       await progressStore.clear();
@@ -224,8 +314,14 @@ export async function importProgressPayload(
         ...payload.session,
       };
       await metaStore.put(nextSession);
+
+      await examStore.clear();
+      for (const exam of incomingExams) {
+        await examStore.put(exam);
+      }
+
       await tx.done;
-      return { progressMap: nextMap, session: nextSession };
+      return { progressMap: nextMap, session: nextSession, examHistory: incomingExams };
     }
 
     // Merge mode
@@ -243,10 +339,17 @@ export async function importProgressPayload(
 
     const existingSession = (await metaStore.get("session")) ?? createDefaultSession(0);
     const nextSession = mergeSessionStates(existingSession, payload.session);
-
     await metaStore.put(nextSession);
+
+    const existingExams = sanitizeExamHistoryList(await examStore.getAll());
+    const mergedExams = mergeExamHistory(existingExams, incomingExams);
+    await examStore.clear();
+    for (const exam of mergedExams) {
+      await examStore.put(exam);
+    }
+
     await tx.done;
-    return { progressMap: nextMap, session: nextSession };
+    return { progressMap: nextMap, session: nextSession, examHistory: mergedExams };
   } finally {
     db.close();
   }
@@ -256,9 +359,10 @@ export async function clearAllProgress(): Promise<void> {
   dbEpoch++;
   const db = await openAppDb();
   try {
-    const tx = db.transaction(["progress", "meta"], "readwrite");
+    const tx = db.transaction(["progress", "meta", "examHistory"], "readwrite");
     await tx.objectStore("progress").clear();
     await tx.objectStore("meta").clear();
+    await tx.objectStore("examHistory").clear();
     await tx.done;
   } finally {
     db.close();

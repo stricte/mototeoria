@@ -1,8 +1,15 @@
 import type {
+  ExamHistoryEntry,
   ProgressExportV1,
   QuestionProgress,
   SessionState,
 } from "../../../shared/types";
+import {
+  MAX_EXAM_HISTORY_ITEMS,
+  mergeExamHistory,
+  sanitizeExamHistoryEntry,
+  sanitizeExamHistoryList,
+} from "../../../shared/exam-core";
 import {
   applyAnswerToProgress,
   clearAnswerFromProgress,
@@ -43,6 +50,12 @@ interface MetaRow {
   value: string;
 }
 
+interface ExamHistoryRow {
+  id: string;
+  finished_at: number;
+  payload: string;
+}
+
 const SCHEMA_SQL = `
 PRAGMA journal_mode = WAL;
 CREATE TABLE IF NOT EXISTS progress (
@@ -60,6 +73,11 @@ CREATE TABLE IF NOT EXISTS progress (
 CREATE TABLE IF NOT EXISTS meta (
   key TEXT PRIMARY KEY NOT NULL,
   value TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS exam_history (
+  id TEXT PRIMARY KEY NOT NULL,
+  finished_at INTEGER NOT NULL,
+  payload TEXT NOT NULL
 );
 `;
 
@@ -106,6 +124,13 @@ INSERT INTO meta (key, value) VALUES (?, ?)
 ON CONFLICT(key) DO UPDATE SET value = excluded.value
 `;
 
+const UPSERT_EXAM_SQL = `
+INSERT INTO exam_history (id, finished_at, payload) VALUES (?, ?, ?)
+ON CONFLICT(id) DO UPDATE SET
+  finished_at = excluded.finished_at,
+  payload = excluded.payload
+`;
+
 function rowToProgress(row: ProgressRow): QuestionProgress {
   return {
     questionId: row.question_id,
@@ -136,6 +161,20 @@ function progressToParams(item: QuestionProgress): SqliteBindValue[] {
   ];
 }
 
+function parseExamRows(rows: ExamHistoryRow[]): ExamHistoryEntry[] {
+  const entries: ExamHistoryEntry[] = [];
+  for (const row of rows) {
+    try {
+      const parsed = JSON.parse(row.payload);
+      const clean = sanitizeExamHistoryEntry(parsed);
+      if (clean) entries.push(clean);
+    } catch {
+      // Ignore malformed rows
+    }
+  }
+  return sanitizeExamHistoryList(entries);
+}
+
 export interface ProgressStore {
   init(): Promise<void>;
   getAllProgress(): Promise<Map<string, QuestionProgress>>;
@@ -152,17 +191,25 @@ export interface ProgressStore {
     needsReview: boolean,
     now?: number
   ): Promise<QuestionProgress>;
+  markManyNeedsReview(questionIds: string[], now?: number): Promise<QuestionProgress[]>;
   setNeedsExplanation(
     questionId: string,
     needsExplanation: boolean,
     now?: number
   ): Promise<QuestionProgress>;
+  getAllExamHistory(): Promise<ExamHistoryEntry[]>;
+  saveExamHistoryEntry(entry: ExamHistoryEntry): Promise<ExamHistoryEntry[]>;
+  deleteExamHistoryEntry(id: string): Promise<ExamHistoryEntry[]>;
   getSession(): Promise<SessionState>;
   saveSession(session: SessionState): Promise<void>;
   importProgressPayload(
     payload: ProgressExportV1,
     mode: "replace" | "merge"
-  ): Promise<{ progressMap: Map<string, QuestionProgress>; session: SessionState }>;
+  ): Promise<{
+    progressMap: Map<string, QuestionProgress>;
+    session: SessionState;
+    examHistory: ExamHistoryEntry[];
+  }>;
   clearAllProgress(): Promise<void>;
 }
 
@@ -235,6 +282,13 @@ export function createProgressStore(getDriver: () => Promise<SqliteDriver>): Pro
     }
   }
 
+  async function readAllExamHistory(driver: SqliteDriver): Promise<ExamHistoryEntry[]> {
+    const rows = await driver.getAllAsync<ExamHistoryRow>(
+      "SELECT id, finished_at, payload FROM exam_history ORDER BY finished_at DESC"
+    );
+    return parseExamRows(rows);
+  }
+
   return {
     async init(): Promise<void> {
       await ensureReady();
@@ -302,6 +356,29 @@ export function createProgressStore(getDriver: () => Promise<SqliteDriver>): Pro
       return updated;
     },
 
+    async markManyNeedsReview(
+      questionIds: string[],
+      now = Date.now()
+    ): Promise<QuestionProgress[]> {
+      const uniqueIds = Array.from(new Set(questionIds.filter((id) => id.trim().length > 0)));
+      if (uniqueIds.length === 0) return [];
+      const driver = await ensureReady();
+      const updatedItems: QuestionProgress[] = [];
+      await driver.withTransactionAsync(async () => {
+        for (const questionId of uniqueIds) {
+          const existing =
+            (await readProgressRow(driver, questionId)) ?? createEmptyProgress(questionId, now);
+          updatedItems.push({
+            ...existing,
+            needsReview: true,
+            updatedAt: now,
+          });
+        }
+        await writeProgressBatch(driver, updatedItems);
+      });
+      return updatedItems;
+    },
+
     async setNeedsExplanation(
       questionId: string,
       needsExplanation: boolean,
@@ -319,6 +396,37 @@ export function createProgressStore(getDriver: () => Promise<SqliteDriver>): Pro
         await writeProgressRow(driver, updated);
       });
       return updated;
+    },
+
+    async getAllExamHistory(): Promise<ExamHistoryEntry[]> {
+      const driver = await ensureReady();
+      return readAllExamHistory(driver);
+    },
+
+    async saveExamHistoryEntry(entry: ExamHistoryEntry): Promise<ExamHistoryEntry[]> {
+      const driver = await ensureReady();
+      let updated: ExamHistoryEntry[] = [];
+      await driver.withTransactionAsync(async () => {
+        await driver.runAsync(UPSERT_EXAM_SQL, entry.id, entry.finishedAt, JSON.stringify(entry));
+        const all = await readAllExamHistory(driver);
+        if (all.length > MAX_EXAM_HISTORY_ITEMS) {
+          for (const stale of all.slice(MAX_EXAM_HISTORY_ITEMS)) {
+            await driver.runAsync("DELETE FROM exam_history WHERE id = ?", stale.id);
+          }
+        }
+        updated = all.slice(0, MAX_EXAM_HISTORY_ITEMS);
+      });
+      return updated;
+    },
+
+    async deleteExamHistoryEntry(id: string): Promise<ExamHistoryEntry[]> {
+      const driver = await ensureReady();
+      let remaining: ExamHistoryEntry[] = [];
+      await driver.withTransactionAsync(async () => {
+        await driver.runAsync("DELETE FROM exam_history WHERE id = ?", id);
+        remaining = await readAllExamHistory(driver);
+      });
+      return remaining;
     },
 
     async getSession(): Promise<SessionState> {
@@ -341,10 +449,16 @@ export function createProgressStore(getDriver: () => Promise<SqliteDriver>): Pro
     async importProgressPayload(
       payload: ProgressExportV1,
       mode: "replace" | "merge"
-    ): Promise<{ progressMap: Map<string, QuestionProgress>; session: SessionState }> {
+    ): Promise<{
+      progressMap: Map<string, QuestionProgress>;
+      session: SessionState;
+      examHistory: ExamHistoryEntry[];
+    }> {
       const driver = await ensureReady();
       const nextMap = new Map<string, QuestionProgress>();
       let nextSession: SessionState = createDefaultSession();
+      const incomingExams = sanitizeExamHistoryList(payload.examHistory ?? []);
+      let nextExamHistory: ExamHistoryEntry[] = incomingExams;
 
       await driver.withTransactionAsync(async () => {
         if (mode === "replace") {
@@ -358,6 +472,20 @@ export function createProgressStore(getDriver: () => Promise<SqliteDriver>): Pro
             ...payload.session,
           };
           await driver.runAsync(UPSERT_META_SQL, "session", JSON.stringify(nextSession));
+
+          const existingExams = await readAllExamHistory(driver);
+          if (existingExams.length > 0 || incomingExams.length > 0) {
+            await driver.runAsync("DELETE FROM exam_history");
+            for (const exam of incomingExams) {
+              await driver.runAsync(
+                UPSERT_EXAM_SQL,
+                exam.id,
+                exam.finishedAt,
+                JSON.stringify(exam)
+              );
+            }
+          }
+          nextExamHistory = incomingExams;
           return;
         }
 
@@ -380,9 +508,25 @@ export function createProgressStore(getDriver: () => Promise<SqliteDriver>): Pro
         const existingSession = (await readStoredSession(driver)) ?? createDefaultSession(0);
         nextSession = mergeSessionStates(existingSession, payload.session);
         await driver.runAsync(UPSERT_META_SQL, "session", JSON.stringify(nextSession));
+
+        const existingExams = await readAllExamHistory(driver);
+        if (incomingExams.length === 0) {
+          nextExamHistory = existingExams;
+        } else {
+          nextExamHistory = mergeExamHistory(existingExams, incomingExams);
+          await driver.runAsync("DELETE FROM exam_history");
+          for (const exam of nextExamHistory) {
+            await driver.runAsync(
+              UPSERT_EXAM_SQL,
+              exam.id,
+              exam.finishedAt,
+              JSON.stringify(exam)
+            );
+          }
+        }
       });
 
-      return { progressMap: nextMap, session: nextSession };
+      return { progressMap: nextMap, session: nextSession, examHistory: nextExamHistory };
     },
 
     async clearAllProgress(): Promise<void> {
@@ -391,6 +535,7 @@ export function createProgressStore(getDriver: () => Promise<SqliteDriver>): Pro
       await driver.withTransactionAsync(async () => {
         await driver.runAsync("DELETE FROM progress");
         await driver.runAsync("DELETE FROM meta");
+        await driver.runAsync("DELETE FROM exam_history");
       });
     },
   };

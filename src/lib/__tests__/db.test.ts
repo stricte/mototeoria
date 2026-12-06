@@ -1,15 +1,20 @@
 import { beforeEach, describe, expect, it } from "vitest";
+import { evaluateExamAnswers } from "../../../shared/exam-core";
 import {
   buildExportPayload,
   clearAllProgress,
   clearAnswer,
+  deleteExamHistoryEntry,
+  getAllExamHistory,
   getAllProgress,
   getMostRecentlyAnswered,
   getProgress,
   getSession,
   importProgressPayload,
+  markManyNeedsReview,
   parseAndValidateExport,
   recordAnswer,
+  saveExamHistoryEntry,
   saveSession,
   setNeedsExplanation,
   setNeedsReview,
@@ -166,5 +171,57 @@ describe("IndexedDB progress & session persistence", () => {
     expect(parsed.session.activeFilter).toBe("unanswered");
     expect(parsed.session.searchQuery).toBe("policjant");
     expect(parsed.session.searchQuestionId).toBe("202");
+  });
+
+  it("persists examHistory in IndexedDB v2, supports markManyNeedsReview, and merges/replaces examHistory on backup import", async () => {
+    const exam1 = evaluateExamAnswers(
+      "exam_web_1",
+      [
+        {
+          questionId: "99",
+          section: "podstawowy",
+          points: 3,
+          selectedChoice: "N",
+          correctAnswer: "T",
+          isCorrect: false,
+          earnedPoints: 0,
+          timedOut: false,
+        },
+      ],
+      1000,
+      2000,
+      "completed"
+    );
+
+    await saveExamHistoryEntry(exam1);
+    expect((await getAllExamHistory()).map((e) => e.id)).toEqual(["exam_web_1"]);
+
+    await markManyNeedsReview(["99", "352", "99"], 2500);
+    expect((await getProgress("99"))?.needsReview).toBe(true);
+    expect((await getProgress("99"))?.lastAnswer).toBeNull();
+    expect((await getProgress("352"))?.needsReview).toBe(true);
+
+    const exportedJson = JSON.stringify(
+      buildExportPayload(
+        await getSession(),
+        await getAllProgress(),
+        "07.2026",
+        3000,
+        await getAllExamHistory()
+      )
+    );
+    const parsed = parseAndValidateExport(exportedJson);
+
+    const exam2 = { ...exam1, id: "exam_web_2", finishedAt: 4000 };
+    await saveExamHistoryEntry(exam2);
+
+    const merged = await importProgressPayload(parsed, "merge");
+    expect(merged.examHistory.map((e) => e.id)).toEqual(["exam_web_2", "exam_web_1"]);
+
+    const replaced = await importProgressPayload(parsed, "replace");
+    expect(replaced.examHistory.map((e) => e.id)).toEqual(["exam_web_1"]);
+
+    const remaining = await deleteExamHistoryEntry("exam_web_1");
+    expect(remaining).toHaveLength(0);
   });
 });

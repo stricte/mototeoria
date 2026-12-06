@@ -47,6 +47,7 @@ import {
   searchQuestions,
 } from "../shared/search";
 import type {
+  ExamHistoryEntry,
   FilterMode,
   ProgressExportV1,
   Question,
@@ -54,6 +55,7 @@ import type {
   SessionState,
 } from "../shared/types";
 import { BottomNav } from "./src/components/BottomNav";
+import { ExamModeView } from "./src/components/exam/ExamModeView";
 import { Header } from "./src/components/Header";
 import { JumpSheet } from "./src/components/JumpSheet";
 import { MediaViewer } from "./src/components/MediaViewer";
@@ -115,6 +117,8 @@ function MotoTeoriaApp() {
   }, [questions, searchMeta]);
 
   const [progressMap, setProgressMap] = useState<Map<string, QuestionProgress>>(new Map());
+  const [examHistory, setExamHistory] = useState<ExamHistoryEntry[]>([]);
+  const [appMode, setAppMode] = useState<"study" | "exam">("study");
   const [session, setSession] = useState<SessionState>(() => createDefaultSession());
   const [pinnedUnansweredId, setPinnedUnansweredId] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -174,14 +178,16 @@ function MotoTeoriaApp() {
 
     async function init() {
       try {
-        const [loadedProgress, loadedSession] = await Promise.all([
+        const [loadedProgress, loadedSession, loadedExamHistory] = await Promise.all([
           mobileDb.getAllProgress(),
           mobileDb.getSession(),
+          mobileDb.getAllExamHistory(),
         ]);
 
         if (cancelled) return;
 
         setProgressMap(loadedProgress);
+        setExamHistory(loadedExamHistory);
 
         const resolvedId = resolveResumeQuestionId(
           questions,
@@ -339,8 +345,9 @@ function MotoTeoriaApp() {
     scrollRef.current?.scrollTo({ y: 0, animated: false });
   }, []);
 
-  // Android hardware Back button: close modals / clear active search instead of immediately exiting
+  // Android hardware Back button (study mode; ExamModeView installs its own handler in exam mode)
   useEffect(() => {
+    if (appMode !== "study") return;
     const sub = BackHandler.addEventListener("hardwareBackPress", () => {
       if (isJumpOpen) {
         setIsJumpOpen(false);
@@ -368,7 +375,7 @@ function MotoTeoriaApp() {
       return false;
     });
     return () => sub.remove();
-  }, [isJumpOpen, isSearchOpen, isStatsOpen, persistSession, session, trimmedSearch.length]);
+  }, [appMode, isJumpOpen, isSearchOpen, isStatsOpen, persistSession, session, trimmedSearch.length]);
 
   const navigateToQuestion = useCallback(
     (questionId: string, nextFilter?: FilterMode) => {
@@ -480,7 +487,7 @@ function MotoTeoriaApp() {
 
   const { panHandlers: swipePanHandlers, animatedStyle: swipeAnimatedStyle } =
     useSwipeNavigation({
-      enabled: Boolean(activeQuestion) && !isJumpOpen && !isStatsOpen,
+      enabled: appMode === "study" && Boolean(activeQuestion) && !isJumpOpen && !isStatsOpen,
       hasPrev: activeSessionIndex > 0,
       hasNext: activeSessionIndex >= 0 && activeSessionIndex < filteredQuestions.length - 1,
       onPrev: handlePrev,
@@ -706,13 +713,19 @@ function MotoTeoriaApp() {
   }, [activeQuestion]);
 
   const handleBuildExportJson = useCallback(() => {
-    const payload = buildExportPayload(session, progressMap, catalogVersion);
+    const payload = buildExportPayload(
+      session,
+      progressMap,
+      catalogVersion,
+      Date.now(),
+      examHistory
+    );
     const dateStamp = new Date().toISOString().slice(0, 10);
     return {
       filename: `mototeoria-postep-${dateStamp}.json`,
       json: JSON.stringify(payload),
     };
-  }, [catalogVersion, progressMap, session]);
+  }, [catalogVersion, examHistory, progressMap, session]);
 
   const handleConfirmImport = useCallback(
     async (payload: ProgressExportV1, mode: "replace" | "merge") => {
@@ -720,6 +733,7 @@ function MotoTeoriaApp() {
       pendingSessionRef.current = null;
       const result = await mobileDb.importProgressPayload(payload, mode);
       setProgressMap(result.progressMap);
+      setExamHistory(result.examHistory);
       const resolvedId = resolveResumeQuestionId(
         questions,
         questionIndex,
@@ -741,8 +755,133 @@ function MotoTeoriaApp() {
     const freshSession = createDefaultSession();
     freshSession.currentQuestionId = questions[0]?.id ?? null;
     setProgressMap(new Map());
+    setExamHistory([]);
     setSession(freshSession);
   }, [questions]);
+
+  const handleExamFinished = useCallback(async (entry: ExamHistoryEntry) => {
+    const updated = await mobileDb.saveExamHistoryEntry(entry);
+    setExamHistory(updated);
+  }, []);
+
+  const handleDeleteExamHistory = useCallback(
+    async (id: string) => {
+      const remaining = await mobileDb.deleteExamHistoryEntry(id);
+      setExamHistory(remaining);
+      showToast("Usunięto egzamin z historii");
+    },
+    [showToast]
+  );
+
+  const handleAddExamIncorrectToReview = useCallback(
+    async (questionIds: string[]) => {
+      if (questionIds.length === 0) return;
+      const now = Date.now();
+      const updatedItems = await mobileDb.markManyNeedsReview(questionIds, now);
+      setProgressMap((prev) => {
+        const next = new Map(prev);
+        for (const item of updatedItems) {
+          next.set(item.questionId, item);
+        }
+        return next;
+      });
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+      showToast(`Dodano ${updatedItems.length} błędnych pytań do „Do powtórki”`);
+    },
+    [showToast]
+  );
+
+  const handleToggleReviewById = useCallback(
+    (qId: string, nextNeedsReview: boolean) => {
+      const now = Date.now();
+      Haptics.selectionAsync().catch(() => {});
+      const seq = (progressOpSeqRef.current.get(qId) ?? 0) + 1;
+      progressOpSeqRef.current.set(qId, seq);
+
+      setProgressMap((prev) => {
+        const next = new Map(prev);
+        const existing = prev.get(qId);
+        next.set(qId, {
+          questionId: qId,
+          lastAnswer: existing?.lastAnswer ?? null,
+          isCorrect: existing?.isCorrect ?? null,
+          answeredAt: existing?.answeredAt ?? null,
+          firstAnsweredAt: existing?.firstAnsweredAt ?? null,
+          attempts: existing?.attempts ?? 0,
+          wrongCount: existing?.wrongCount ?? 0,
+          needsReview: nextNeedsReview,
+          needsExplanation: existing?.needsExplanation ?? false,
+          updatedAt: now,
+        });
+        return next;
+      });
+
+      progressWriteChainRef.current = progressWriteChainRef.current
+        .catch(() => {})
+        .then(() => mobileDb.setNeedsReview(qId, nextNeedsReview, now))
+        .then((updated) => {
+          if (progressOpSeqRef.current.get(qId) !== seq) return;
+          setProgressMap((prev) => {
+            const next = new Map(prev);
+            next.set(qId, updated);
+            return next;
+          });
+        })
+        .catch(() => {
+          showToast("Nie udało się zapisać flagi powtórki.");
+        });
+
+      showToast(nextNeedsReview ? "Dodano do powtórek" : "Usunięto z powtórek");
+    },
+    [showToast]
+  );
+
+  const handleToggleExplanationById = useCallback(
+    (qId: string, nextNeedsExplanation: boolean) => {
+      const now = Date.now();
+      Haptics.selectionAsync().catch(() => {});
+      const seq = (progressOpSeqRef.current.get(qId) ?? 0) + 1;
+      progressOpSeqRef.current.set(qId, seq);
+
+      setProgressMap((prev) => {
+        const next = new Map(prev);
+        const existing = prev.get(qId);
+        next.set(qId, {
+          questionId: qId,
+          lastAnswer: existing?.lastAnswer ?? null,
+          isCorrect: existing?.isCorrect ?? null,
+          answeredAt: existing?.answeredAt ?? null,
+          firstAnsweredAt: existing?.firstAnsweredAt ?? null,
+          attempts: existing?.attempts ?? 0,
+          wrongCount: existing?.wrongCount ?? 0,
+          needsReview: existing?.needsReview ?? false,
+          needsExplanation: nextNeedsExplanation,
+          updatedAt: now,
+        });
+        return next;
+      });
+
+      progressWriteChainRef.current = progressWriteChainRef.current
+        .catch(() => {})
+        .then(() => mobileDb.setNeedsExplanation(qId, nextNeedsExplanation, now))
+        .then((updated) => {
+          if (progressOpSeqRef.current.get(qId) !== seq) return;
+          setProgressMap((prev) => {
+            const next = new Map(prev);
+            next.set(qId, updated);
+            return next;
+          });
+        })
+        .catch(() => {
+          showToast("Nie udało się zapisać flagi wyjaśnienia.");
+        });
+
+      showToast(
+        nextNeedsExplanation ? "Oznaczono „Do wyjaśnienia”" : "Usunięto z „Do wyjaśnienia”"
+      );
+    },
+    [showToast]
+  );
 
   const recentResumeQuestionId =
     recentProgress &&
@@ -751,6 +890,11 @@ function MotoTeoriaApp() {
     questionIndex.has(recentProgress.questionId)
       ? recentProgress.questionId
       : null;
+
+  const examPassedCount = useMemo(
+    () => examHistory.filter((entry) => entry.passed).length,
+    [examHistory]
+  );
 
   const renderSplashContent = (showSpinner: boolean) => (
     <SafeAreaView style={styles.splashSafeArea}>
@@ -799,6 +943,35 @@ function MotoTeoriaApp() {
     );
   }
 
+  if (appMode === "exam") {
+    return (
+      <SafeAreaView style={styles.root} edges={["top", "left", "right"]}>
+        <StatusBar style="light" />
+        <ExamModeView
+          questions={questions}
+          questionIndex={questionIndex}
+          progressMap={progressMap}
+          examHistory={examHistory}
+          onExamFinished={handleExamFinished}
+          onDeleteHistoryEntry={handleDeleteExamHistory}
+          onAddIncorrectToReview={handleAddExamIncorrectToReview}
+          onToggleReviewQuestion={handleToggleReviewById}
+          onToggleExplanationQuestion={handleToggleExplanationById}
+          onExitExamMode={() => setAppMode("study")}
+          onShowToast={showToast}
+        />
+
+        {toast ? (
+          <View style={styles.toastWrap} pointerEvents="none">
+            <View style={styles.toastPill}>
+              <Text style={styles.toastText}>{toast}</Text>
+            </View>
+          </View>
+        ) : null}
+      </SafeAreaView>
+    );
+  }
+
   return (
     <SafeAreaView style={styles.root} edges={["top", "left", "right"]}>
       <StatusBar style="light" />
@@ -807,6 +980,7 @@ function MotoTeoriaApp() {
         activeFilter={session.activeFilter}
         stats={stats}
         onSelectFilter={handleSelectFilter}
+        onOpenExam={() => setAppMode("exam")}
         onOpenStats={() => setIsStatsOpen(true)}
         recentResumeQuestionId={recentResumeQuestionId}
         onJumpToRecent={() => {
@@ -934,6 +1108,8 @@ function MotoTeoriaApp() {
           onClose={() => setIsStatsOpen(false)}
           catalogVersion={catalogVersion}
           stats={stats}
+          examHistoryCount={examHistory.length}
+          examPassedCount={examPassedCount}
           recentProgress={recentProgress}
           onBuildExportJson={handleBuildExportJson}
           onParseImport={parseAndValidateExport}

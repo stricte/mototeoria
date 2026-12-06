@@ -1,6 +1,7 @@
 import { ArrowLeft, Compass, Link2, Search } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BottomNav } from "./components/BottomNav";
+import { ExamModeView } from "./components/exam/ExamModeView";
 import { Header } from "./components/Header";
 import { JumpSheet } from "./components/JumpSheet";
 import { MediaViewer } from "./components/MediaViewer";
@@ -25,13 +26,17 @@ import {
   clearAnswer,
   clearAnswerFromProgress,
   createDefaultSession,
+  deleteExamHistoryEntry,
+  getAllExamHistory,
   getAllProgress,
   getMostRecentlyAnswered,
   getSession,
   importProgressPayload,
+  markManyNeedsReview,
   parseAndValidateExport,
   recordAnswer,
   requestPersistentStorage,
+  saveExamHistoryEntry,
   saveSession,
   setNeedsExplanation,
   setNeedsReview,
@@ -43,6 +48,7 @@ import {
   searchQuestions,
 } from "./lib/search";
 import type {
+  ExamHistoryEntry,
   FilterMode,
   ProgressExportV1,
   Question,
@@ -82,6 +88,8 @@ export function App() {
   const [searchMeta, setSearchMeta] = useState<Record<string, QuestionSearchMeta>>({});
   const [pinnedUnansweredId, setPinnedUnansweredId] = useState<string | null>(null);
   const [progressMap, setProgressMap] = useState<Map<string, QuestionProgress>>(new Map());
+  const [examHistory, setExamHistory] = useState<ExamHistoryEntry[]>([]);
+  const [appMode, setAppMode] = useState<"study" | "exam">("study");
   const [session, setSession] = useState<SessionState>(() => createDefaultSession());
   const [deepLinkQuestionId, setDeepLinkQuestionId] = useState<string | null>(null);
   const [deepLinkMissingId, setDeepLinkMissingId] = useState<string | null>(null);
@@ -133,14 +141,21 @@ export function App() {
 
     async function init() {
       try {
-        const [catalog, loadedSearchMeta, loadedProgress, loadedSession, persisted] =
-          await Promise.all([
-            fetchCatalog(),
-            fetchSearchMeta(),
-            getAllProgress(),
-            getSession(),
-            requestPersistentStorage(),
-          ]);
+        const [
+          catalog,
+          loadedSearchMeta,
+          loadedProgress,
+          loadedSession,
+          loadedExamHistory,
+          persisted,
+        ] = await Promise.all([
+          fetchCatalog(),
+          fetchSearchMeta(),
+          getAllProgress(),
+          getSession(),
+          getAllExamHistory(),
+          requestPersistentStorage(),
+        ]);
 
         if (cancelled) return;
 
@@ -149,6 +164,7 @@ export function App() {
         setQuestions(catalog.questions);
         setSearchMeta(loadedSearchMeta);
         setProgressMap(loadedProgress);
+        setExamHistory(loadedExamHistory);
         setStoragePersisted(persisted);
 
         const urlQuestionId = parseQuestionIdFromPath(window.location.pathname);
@@ -705,7 +721,12 @@ export function App() {
     markButtonTransition,
     touchHandlers: swipeTouchHandlers,
   } = useWebSwipeTransition({
-    enabled: Boolean(activeQuestion) && !isJumpOpen && !isStatsOpen && !deepLinkQuestionId,
+    enabled:
+      appMode === "study" &&
+      Boolean(activeQuestion) &&
+      !isJumpOpen &&
+      !isStatsOpen &&
+      !deepLinkQuestionId,
     activeKey: activeQuestion?.id ?? null,
     hasPrev: currentFilteredIdx > 0,
     hasNext: currentFilteredIdx >= 0 && currentFilteredIdx < filteredQuestions.length - 1,
@@ -727,10 +748,10 @@ export function App() {
     }
   }, [currentFilteredIdx, filteredQuestions.length, goNext, markButtonTransition]);
 
-  // Keyboard navigation on desktop
+  // Keyboard navigation on desktop (study mode only)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (isJumpOpen || isStatsOpen) return;
+      if (appMode !== "study" || isJumpOpen || isStatsOpen) return;
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA") return;
       if (e.key === "ArrowLeft") handlePrev();
@@ -738,7 +759,7 @@ export function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [handleNext, handlePrev, isJumpOpen, isStatsOpen]);
+  }, [appMode, handleNext, handlePrev, isJumpOpen, isStatsOpen]);
 
   const handleShare = useCallback(async () => {
     if (!activeQuestion) return;
@@ -765,7 +786,13 @@ export function App() {
   }, [activeQuestion, showToast]);
 
   const handleExport = useCallback(() => {
-    const payload = buildExportPayload(session, progressMap, catalogVersion);
+    const payload = buildExportPayload(
+      session,
+      progressMap,
+      catalogVersion,
+      Date.now(),
+      examHistory
+    );
     const blob = new Blob([JSON.stringify(payload)], {
       type: "application/json",
     });
@@ -776,7 +803,7 @@ export function App() {
     a.download = `prawo-jazdy-a-postep-${dateStamp}.json`;
     a.click();
     URL.revokeObjectURL(url);
-  }, [catalogVersion, progressMap, session]);
+  }, [catalogVersion, examHistory, progressMap, session]);
 
   const handleConfirmImport = useCallback(
     async (payload: ProgressExportV1, mode: "replace" | "merge") => {
@@ -785,6 +812,7 @@ export function App() {
       const result = await importProgressPayload(payload, mode);
       setProgressMap(result.progressMap);
       setSession(result.session);
+      setExamHistory(result.examHistory);
       setDeepLinkQuestionId(null);
       setPinnedUnansweredId(null);
       const nextId = resolveResumeQuestionId(
@@ -810,6 +838,7 @@ export function App() {
     if (firstId) freshSession.lastByFilter.all = firstId;
     await saveSession(freshSession);
     setProgressMap(new Map());
+    setExamHistory([]);
     setSession(freshSession);
     setDeepLinkQuestionId(null);
     setPinnedUnansweredId(null);
@@ -818,10 +847,75 @@ export function App() {
     }
   }, [questions]);
 
+  const handleExamFinished = useCallback(async (entry: ExamHistoryEntry) => {
+    const updated = await saveExamHistoryEntry(entry);
+    setExamHistory(updated);
+  }, []);
+
+  const handleDeleteExamHistory = useCallback(
+    async (id: string) => {
+      const remaining = await deleteExamHistoryEntry(id);
+      setExamHistory(remaining);
+      showToast("Usunięto egzamin z historii");
+    },
+    [showToast]
+  );
+
+  const handleAddExamIncorrectToReview = useCallback(
+    async (questionIds: string[]) => {
+      if (questionIds.length === 0) return;
+      const updatedItems = await markManyNeedsReview(questionIds);
+      setProgressMap((prev) => {
+        const next = new Map(prev);
+        for (const item of updatedItems) {
+          next.set(item.questionId, item);
+        }
+        return next;
+      });
+      showToast(`Dodano ${updatedItems.length} błędnych pytań do zakładki „Do powtórki”`);
+    },
+    [showToast]
+  );
+
+  const handleToggleReviewById = useCallback(
+    async (questionId: string, nextNeedsReview: boolean) => {
+      const updated = await setNeedsReview(questionId, nextNeedsReview);
+      setProgressMap((prev) => {
+        const next = new Map(prev);
+        next.set(questionId, updated);
+        return next;
+      });
+      showToast(nextNeedsReview ? "Dodano do powtórek" : "Usunięto z powtórek");
+    },
+    [showToast]
+  );
+
+  const handleToggleExplanationById = useCallback(
+    async (questionId: string, nextNeedsExplanation: boolean) => {
+      const updated = await setNeedsExplanation(questionId, nextNeedsExplanation);
+      setProgressMap((prev) => {
+        const next = new Map(prev);
+        next.set(questionId, updated);
+        return next;
+      });
+      showToast(
+        nextNeedsExplanation
+          ? "Oznaczono jako „Do wyjaśnienia”"
+          : "Usunięto oznaczenie „Do wyjaśnienia”"
+      );
+    },
+    [showToast]
+  );
+
   const recentResumeId =
     recentProgress && activeQuestion && recentProgress.questionId !== activeQuestion.id
       ? recentProgress.questionId
       : null;
+
+  const examPassedCount = useMemo(
+    () => examHistory.filter((entry) => entry.passed).length,
+    [examHistory]
+  );
 
   if (isLoading) {
     return (
@@ -851,12 +945,41 @@ export function App() {
     );
   }
 
+  if (appMode === "exam") {
+    return (
+      <div className="min-h-dvh bg-slate-950 text-slate-100">
+        <ExamModeView
+          questions={questions}
+          questionIndex={questionIndex}
+          progressMap={progressMap}
+          examHistory={examHistory}
+          onExamFinished={handleExamFinished}
+          onDeleteHistoryEntry={handleDeleteExamHistory}
+          onAddIncorrectToReview={handleAddExamIncorrectToReview}
+          onToggleReviewQuestion={handleToggleReviewById}
+          onToggleExplanationQuestion={handleToggleExplanationById}
+          onExitExamMode={() => setAppMode("study")}
+          onShowToast={showToast}
+        />
+
+        {toast && (
+          <div className="pointer-events-none fixed inset-x-0 bottom-20 z-50 flex justify-center px-4">
+            <div className="rounded-full border border-slate-700 bg-slate-900/95 px-4 py-2 text-xs font-medium text-slate-100 shadow-lg backdrop-blur">
+              {toast}
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-dvh bg-slate-950 text-slate-100">
       <Header
         activeFilter={session.activeFilter}
         stats={stats}
         onSelectFilter={handleSelectFilter}
+        onOpenExam={() => setAppMode("exam")}
         onOpenStats={() => setIsStatsOpen(true)}
         recentResumeQuestionId={recentResumeId}
         onJumpToRecent={handleJumpToRecent}
@@ -1013,6 +1136,8 @@ export function App() {
           isOpen={isStatsOpen}
           onClose={() => setIsStatsOpen(false)}
           stats={stats}
+          examHistoryCount={examHistory.length}
+          examPassedCount={examPassedCount}
           recentProgress={recentProgress}
           storagePersisted={storagePersisted}
           onExport={handleExport}
