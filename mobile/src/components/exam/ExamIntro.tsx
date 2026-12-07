@@ -54,8 +54,9 @@ export function ExamIntro({
       <View style={styles.card}>
         <Text style={styles.title}>Państwowy egzamin teoretyczny</Text>
         <Text style={styles.lead}>
-          Losowanie pytań, punktacja i limity czasu 1:1 jak na egzaminie w WORD. Egzamin nie
-          zmienia głównego postępu nauki — błędne pytania dodasz do powtórek na końcu.
+          Losowanie pytań, punktacja i limity czasu 1:1 jak na egzaminie w WORD. Błędne odpowiedzi
+          (i pytania z przekroczonym czasem) automatycznie trafiają do „Do powtórki” bez zmiany
+          licznika rozwiązanych pytań w trybie nauki.
         </Text>
 
         <View style={styles.metricsGrid}>

@@ -8,6 +8,7 @@ import {
   examReducer,
   formatExamClockMmSs,
   generateExamQuestions,
+  getExamAutoReviewQuestionIds,
   mergeExamHistory,
   WORD_EXAM_CONFIG,
 } from "../exam-core";
@@ -294,5 +295,60 @@ describe("WORD exam state machine & timing rules", () => {
     const newerEntry = { ...entry, id: "exam_abc_2", finishedAt: 5000 };
     const merged = mergeExamHistory([entry], [entry, newerEntry]);
     expect(merged.map((e) => e.id)).toEqual(["exam_abc_2", "exam_abc_1"]);
+  });
+
+  it("selects auto-review question IDs accurately for completed vs ended_early exams", () => {
+    const baseAnswers: ExamQuestionAnswer[] = [
+      {
+        questionId: "q_ok",
+        section: "podstawowy",
+        points: 3,
+        selectedChoice: "T",
+        correctAnswer: "T",
+        isCorrect: true,
+        earnedPoints: 3,
+        timedOut: false,
+      },
+      {
+        questionId: "q_wrong",
+        section: "podstawowy",
+        points: 3,
+        selectedChoice: "N",
+        correctAnswer: "T",
+        isCorrect: false,
+        earnedPoints: 0,
+        timedOut: false,
+      },
+      {
+        questionId: "q_timeout",
+        section: "podstawowy",
+        points: 2,
+        selectedChoice: null,
+        correctAnswer: "T",
+        isCorrect: false,
+        earnedPoints: 0,
+        timedOut: true,
+      },
+      {
+        questionId: "q_unreached_or_skipped",
+        section: "specjalistyczny",
+        points: 3,
+        selectedChoice: null,
+        correctAnswer: "A",
+        isCorrect: false,
+        earnedPoints: 0,
+        timedOut: false,
+      },
+    ];
+
+    const endedEarly = evaluateExamAnswers("exam_early", baseAnswers, 1000, 5000, "ended_early");
+    expect(getExamAutoReviewQuestionIds(endedEarly)).toEqual(["q_wrong", "q_timeout"]);
+
+    const completed = evaluateExamAnswers("exam_done", baseAnswers, 1000, 5000, "completed");
+    expect(getExamAutoReviewQuestionIds(completed)).toEqual([
+      "q_wrong",
+      "q_timeout",
+      "q_unreached_or_skipped",
+    ]);
   });
 });

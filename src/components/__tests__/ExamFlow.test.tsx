@@ -127,17 +127,26 @@ describe("Exam mode end-to-end flow on Web", () => {
       expect(history[0].finishReason).toBe("ended_early");
     });
 
-    // Main study progress must still be completely untouched
-    expect((await getAllProgress()).size).toBe(0);
-
-    // Click bulk "Dodaj błędne do powtórek"
-    fireEvent.click(screen.getByRole("button", { name: /Dodaj błędne do powtórek \(32\)/i }));
-
-    await waitFor(() => {
-      expect(screen.getByText(/Błędne są w „Do powtórki”/i)).toBeInTheDocument();
+    // Wrongly answered Q1 is AUTOMATICALLY added to "Do powtórki" (without touching lastAnswer),
+    // while the 31 unreached questions from ending early are NOT auto-added
+    await waitFor(async () => {
+      const progressAuto = await getAllProgress();
+      expect(progressAuto.size).toBe(1);
+      const [onlyItem] = Array.from(progressAuto.values());
+      expect(onlyItem.needsReview).toBe(true);
+      expect(onlyItem.lastAnswer).toBeNull();
     });
 
-    // Return to study mode: answered stays 0/32, while "Do powtórki" now has 32
+    // Remaining 31 unreached questions can still be added manually if desired
+    fireEvent.click(
+      screen.getByRole("button", { name: /Dodaj pozostałe pominięte do powtórek \(31\)/i })
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText(/Błędne dodane do „Do powtórki”/i)).toBeInTheDocument();
+    });
+
+    // Return to study mode: answered stays 0/32, while "Do powtórki" now has all 32
     fireEvent.click(screen.getByRole("button", { name: /Wróć do nauki/i }));
     await waitFor(() => {
       expect(screen.getByText(/Rozwiązano 0 \/ 32/i)).toBeInTheDocument();

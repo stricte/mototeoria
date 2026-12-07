@@ -1,5 +1,6 @@
 import { ArrowLeft, Compass, Link2, Search } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { getExamAutoReviewQuestionIds } from "../shared/exam-core";
 import { BottomNav } from "./components/BottomNav";
 import { ExamModeView } from "./components/exam/ExamModeView";
 import { Header } from "./components/Header";
@@ -847,10 +848,31 @@ export function App() {
     }
   }, [questions]);
 
-  const handleExamFinished = useCallback(async (entry: ExamHistoryEntry) => {
-    const updated = await saveExamHistoryEntry(entry);
-    setExamHistory(updated);
-  }, []);
+  const handleExamFinished = useCallback(
+    async (entry: ExamHistoryEntry) => {
+      const autoReviewIds = getExamAutoReviewQuestionIds(entry);
+      const [updatedHistory, updatedReviewItems] = await Promise.all([
+        saveExamHistoryEntry(entry),
+        autoReviewIds.length > 0 ? markManyNeedsReview(autoReviewIds) : Promise.resolve([]),
+      ]);
+      setExamHistory(updatedHistory);
+      if (updatedReviewItems.length > 0) {
+        setProgressMap((prev) => {
+          const next = new Map(prev);
+          for (const item of updatedReviewItems) {
+            next.set(item.questionId, item);
+          }
+          return next;
+        });
+        showToast(
+          updatedReviewItems.length === 1
+            ? "1 błędne pytanie dodano automatycznie do „Do powtórki”"
+            : `Dodano automatycznie ${updatedReviewItems.length} błędnych pytań do „Do powtórki”`
+        );
+      }
+    },
+    [showToast]
+  );
 
   const handleDeleteExamHistory = useCallback(
     async (id: string) => {

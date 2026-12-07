@@ -247,8 +247,10 @@ export function ExamSummary({
                   ]}
                 >
                   {unreviewedIncorrectIds.length === 0
-                    ? "Błędne są już w „Do powtórki”"
-                    : `Dodaj błędne do powtórek (${unreviewedIncorrectIds.length})`}
+                    ? "Błędne dodane do „Do powtórki”"
+                    : entry.finishReason === "ended_early"
+                      ? `Dodaj pozostałe pominięte do powtórek (${unreviewedIncorrectIds.length})`
+                      : `Dodaj błędne do powtórek (${unreviewedIncorrectIds.length})`}
                 </Text>
               </Pressable>
             ) : null}
