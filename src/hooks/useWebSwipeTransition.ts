@@ -73,6 +73,16 @@ export function useWebSwipeTransition({
   }, []);
 
   useEffect(() => {
+    if (!enabled) {
+      clearTimers();
+      touchRef.current = null;
+      pendingEnterRef.current = null;
+      isAnimatingOutRef.current = false;
+      clearInlineStyles(stageRef.current);
+    }
+  }, [clearInlineStyles, clearTimers, enabled]);
+
+  useEffect(() => {
     return () => {
       clearTimers();
     };
@@ -143,12 +153,21 @@ export function useWebSwipeTransition({
         touchRef.current = null;
         return;
       }
+      const touch = e.touches[0];
       const target = e.target as HTMLElement | null;
-      if (target?.closest("input, textarea, video")) {
+      if (target?.closest("input, textarea, select")) {
         touchRef.current = null;
         return;
       }
-      const touch = e.touches[0];
+      const videoEl = target?.closest("video");
+      if (videoEl) {
+        const rect = videoEl.getBoundingClientRect();
+        // Reserve bottom native video controls / timeline scrubber, allow swiping on video frame
+        if (rect.height > 0 && touch.clientY >= rect.bottom - 48) {
+          touchRef.current = null;
+          return;
+        }
+      }
       if (touch.clientX < EDGE_GUARD_PX || touch.clientX > window.innerWidth - EDGE_GUARD_PX) {
         touchRef.current = null;
         return;

@@ -216,9 +216,10 @@ describe("Exam mode end-to-end flow on Web", () => {
     fireEvent.keyDown(window, { key: "ArrowLeft" });
     expect(dialog).toHaveTextContent("Pytanie 1 / 32");
 
-    // Navigate via horizontal touch swipe (swipe left -> Q2)
+    // Navigate via horizontal touch swipe (swipe left -> Q2, swipe right -> Q1)
     // jsdom matchesMedia is undefined so prefersReducedMotion() is false; swipe triggers after 135ms exit timer
     const swipeArea = dialog.querySelector(".overflow-x-hidden") as HTMLElement;
+    expect(swipeArea.className).toContain("touch-pan-y");
     fireEvent.touchStart(swipeArea, {
       touches: [{ clientX: 260, clientY: 200 }],
     });
@@ -231,6 +232,22 @@ describe("Exam mode end-to-end flow on Web", () => {
 
     await waitFor(() => {
       expect(dialog).toHaveTextContent("Pytanie 2 / 32");
+    });
+
+    // Wait for enter animation cleanup before swiping back right -> Q1
+    await new Promise((r) => setTimeout(r, 260));
+    fireEvent.touchStart(swipeArea, {
+      touches: [{ clientX: 120, clientY: 200 }],
+    });
+    fireEvent.touchMove(swipeArea, {
+      touches: [{ clientX: 260, clientY: 205 }],
+    });
+    fireEvent.touchEnd(swipeArea, {
+      changedTouches: [{ clientX: 260, clientY: 205 }],
+    });
+
+    await waitFor(() => {
+      expect(dialog).toHaveTextContent("Pytanie 1 / 32");
     });
 
     // Escape closes modal
