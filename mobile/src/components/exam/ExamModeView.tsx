@@ -3,6 +3,7 @@ import { Image as ExpoImage } from "expo-image";
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { BackHandler } from "react-native";
 import {
+  collectRecentExamQuestionIds,
   createExamSession,
   type ExamAction,
   examReducer,
@@ -139,7 +140,12 @@ export function ExamModeView({
 
   const handleStartExam = useCallback(() => {
     try {
-      const drawn = generateExamQuestions(questions);
+      const historyForDedup =
+        screen.view === "summary" && !examHistory.some((e) => e.id === screen.entry.id)
+          ? [screen.entry, ...examHistory]
+          : examHistory;
+      const recentQuestionIds = collectRecentExamQuestionIds(historyForDedup);
+      const drawn = generateExamQuestions(questions, Math.random, { recentQuestionIds });
       const nextSession = createExamSession(drawn, Date.now());
       lastSavedExamIdRef.current = null;
       setConfirmExitOpen(false);
@@ -151,7 +157,7 @@ export function ExamModeView({
         err instanceof Error ? err.message : "Nie udało się wylosować pytań do egzaminu."
       );
     }
-  }, [onShowToast, questions]);
+  }, [examHistory, onShowToast, questions, screen]);
 
   const handleStartEarly = useCallback(() => {
     dispatch({ type: "START_MEDIA_EARLY" });
