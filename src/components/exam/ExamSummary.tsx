@@ -442,13 +442,13 @@ export function ExamSummary({
       {/* Question detail inspection modal */}
       {inspectedItem && (
         <div
-          className="fixed inset-0 z-50 flex items-end justify-center bg-black/80 backdrop-blur-xs sm:items-center sm:p-4"
+          className="fixed inset-0 z-50 flex items-stretch justify-center bg-slate-950 sm:items-center sm:bg-black/80 sm:p-4 sm:backdrop-blur-xs"
           role="dialog"
           aria-modal="true"
           aria-label="Podgląd pytania z egzaminu"
         >
-          <div className="flex max-h-[92vh] w-full max-w-2xl flex-col rounded-t-3xl border border-slate-800 bg-slate-950 shadow-2xl sm:rounded-3xl">
-            <div className="flex items-center justify-between border-b border-slate-800 px-4 py-3">
+          <div className="flex h-dvh w-full max-w-2xl flex-col bg-slate-950 sm:h-full sm:max-h-[92vh] sm:rounded-3xl sm:border sm:border-slate-800 sm:shadow-2xl">
+            <div className="flex shrink-0 items-center justify-between border-b border-slate-800 px-4 py-3 pt-[max(0.75rem,env(safe-area-inset-top))] sm:pt-3">
               <div className="flex items-center gap-2 text-xs">
                 <span className="font-bold text-slate-100">
                   Pytanie {inspectedItem.idx + 1} / {entry.answers.length}
@@ -472,7 +472,7 @@ export function ExamSummary({
 
             <div
               ref={modalScrollRef}
-              className="overflow-x-hidden overflow-y-auto overscroll-contain touch-pan-y p-4"
+              className="flex-1 overflow-x-hidden overflow-y-auto overscroll-contain touch-pan-y p-4"
               {...reviewSwipeHandlers}
             >
               <div ref={reviewStageRef} className="space-y-3.5">
@@ -580,7 +580,7 @@ export function ExamSummary({
               </div>
             </div>
 
-            <div className="flex items-center justify-between gap-2 border-t border-slate-800 px-3 py-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))]">
+            <div className="flex shrink-0 items-center justify-between gap-2 border-t border-slate-800 px-3 py-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))]">
               <button
                 type="button"
                 disabled={!hasPrevReview}
