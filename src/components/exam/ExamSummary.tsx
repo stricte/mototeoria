@@ -472,7 +472,7 @@ export function ExamSummary({
 
             <div
               ref={modalScrollRef}
-              className="overflow-x-hidden overflow-y-auto p-4"
+              className="overflow-x-hidden overflow-y-auto overscroll-contain touch-pan-y p-4"
               {...reviewSwipeHandlers}
             >
               <div ref={reviewStageRef} className="space-y-3.5">

@@ -3,14 +3,14 @@ import * as Haptics from "expo-haptics";
 import { type ComponentRef, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Animated,
-  Modal,
+  BackHandler,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
   View,
 } from "react-native";
-import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { formatTimestampPl } from "../../../../shared/catalog-core";
 import {
   computeExamDetailedStats,
@@ -124,6 +124,15 @@ export function ExamSummary({
     }
   }, [selectedIndex]);
 
+  useEffect(() => {
+    if (selectedIndex === null) return;
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      setSelectedIndex(null);
+      return true;
+    });
+    return () => sub.remove();
+  }, [selectedIndex]);
+
   const pointDiff = entry.score - entry.passThreshold;
   const finishReasonLabel =
     entry.finishReason === "time_expired"
@@ -143,11 +152,13 @@ export function ExamSummary({
   };
 
   return (
-    <>
+    <View style={styles.container}>
       <ScrollView
         style={styles.scroll}
         contentContainerStyle={styles.content}
         showsVerticalScrollIndicator={false}
+        scrollEnabled={!inspected}
+        importantForAccessibility={inspected ? "no-hide-descendants" : "auto"}
       >
         <View style={styles.topRow}>
           <Pressable
@@ -395,18 +406,12 @@ export function ExamSummary({
         </View>
       </ScrollView>
 
-      {/* Question detail inspection modal */}
-      <Modal
-        visible={Boolean(inspected)}
-        animationType="slide"
-        onRequestClose={() => setSelectedIndex(null)}
-      >
-        <SafeAreaView style={styles.detailModal} edges={["top", "left", "right"]}>
+      {/* Question detail inspection overlay (in-tree so PanResponder swipe & image zoom Modal work cleanly on Android) */}
+      {inspected ? (
+        <View style={styles.detailModal}>
           <View style={styles.detailHeader}>
             <Text style={styles.detailTitle} numberOfLines={1}>
-              {inspected
-                ? `Pytanie ${inspected.idx + 1}/${entry.answers.length} · #${inspected.answer.questionId} (${inspected.answer.earnedPoints}/${inspected.answer.points} pkt)`
-                : ""}
+              {`Pytanie ${inspected.idx + 1}/${entry.answers.length} · #${inspected.answer.questionId} (${inspected.answer.earnedPoints}/${inspected.answer.points} pkt)`}
             </Text>
             <Pressable
               onPress={() => setSelectedIndex(null)}
@@ -417,20 +422,19 @@ export function ExamSummary({
             </Pressable>
           </View>
 
-          {inspected ? (
-            <>
-              <View
-                collapsable={false}
-                style={styles.detailSwipeWrap}
-                {...reviewSwipePanHandlers}
-              >
-                <ScrollView
-                  ref={detailScrollRef}
-                  style={styles.scroll}
-                  contentContainerStyle={styles.content}
-                  showsVerticalScrollIndicator={false}
-                >
-                  <Animated.View style={[styles.detailStage, reviewSwipeStyle]}>
+          <View
+            collapsable={false}
+            style={styles.detailSwipeWrap}
+            {...reviewSwipePanHandlers}
+          >
+            <ScrollView
+              ref={detailScrollRef}
+              style={styles.scroll}
+              contentContainerStyle={styles.content}
+              keyboardShouldPersistTaps="handled"
+              showsVerticalScrollIndicator={false}
+            >
+              <Animated.View style={[styles.detailStage, reviewSwipeStyle]}>
                     {inspected.question ? (
                       <>
                         <MediaViewer
@@ -590,15 +594,17 @@ export function ExamSummary({
                   <Ionicons name="chevron-forward" size={18} color={COLORS.bg} />
                 </Pressable>
               </View>
-            </>
-          ) : null}
-        </SafeAreaView>
-      </Modal>
-    </>
+        </View>
+      ) : null}
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: COLORS.bg,
+  },
   scroll: {
     flex: 1,
     backgroundColor: COLORS.bg,
@@ -909,7 +915,12 @@ const styles = StyleSheet.create({
     paddingVertical: 16,
   },
   detailModal: {
-    flex: 1,
+    position: "absolute",
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    zIndex: 20,
     backgroundColor: COLORS.bg,
   },
   detailHeader: {
@@ -922,6 +933,8 @@ const styles = StyleSheet.create({
     borderBottomColor: COLORS.border,
   },
   detailTitle: {
+    flex: 1,
+    marginRight: 8,
     color: COLORS.text,
     fontSize: 13,
     fontWeight: "700",
@@ -1022,6 +1035,7 @@ const styles = StyleSheet.create({
   detailSwipeWrap: {
     flex: 1,
     overflow: "hidden",
+    backgroundColor: COLORS.bg,
   },
   detailStage: {
     gap: 12,

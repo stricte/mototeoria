@@ -1,6 +1,13 @@
 import * as Haptics from "expo-haptics";
-import { useMemo, useRef } from "react";
-import { Animated, Easing, PanResponder, useWindowDimensions } from "react-native";
+import { useEffect, useMemo, useRef } from "react";
+import {
+  Animated,
+  Easing,
+  type GestureResponderEvent,
+  PanResponder,
+  type PanResponderGestureState,
+  useWindowDimensions,
+} from "react-native";
 
 const EDGE_GUARD_PX = 28;
 const ACTIVATE_DX = 10;
@@ -56,116 +63,133 @@ export function useSwipeNavigation({
     screenWidth,
   };
 
-  const panResponder = useMemo(
-    () =>
-      PanResponder.create({
-        onStartShouldSetPanResponder: () => false,
-        onStartShouldSetPanResponderCapture: (event) => {
-          const { pageX, pageY } = event.nativeEvent;
-          startPointRef.current = { x: pageX, y: pageY };
-          return false;
-        },
-        onMoveShouldSetPanResponder: () => false,
-        onMoveShouldSetPanResponderCapture: (event, gesture) => {
-          const { enabled: isEnabled, screenWidth: width } = stateRef.current;
-          if (!isEnabled || isAnimatingRef.current) return false;
-          if (gesture.numberActiveTouches !== 1) return false;
+  useEffect(() => {
+    if (!enabled) {
+      isAnimatingRef.current = false;
+      startPointRef.current = null;
+      swipeX.stopAnimation();
+      swipeX.setValue(0);
+    }
+  }, [enabled, swipeX]);
 
-          const start = startPointRef.current;
-          const startX = start ? start.x : event.nativeEvent.pageX;
-          if (startX < EDGE_GUARD_PX || startX > width - EDGE_GUARD_PX) {
-            return false;
-          }
+  const panResponder = useMemo(() => {
+    const shouldClaimHorizontalSwipe = (
+      event: GestureResponderEvent,
+      gesture: PanResponderGestureState
+    ): boolean => {
+      const { enabled: isEnabled, screenWidth: width } = stateRef.current;
+      if (!isEnabled || isAnimatingRef.current) return false;
 
-          const dx = start ? event.nativeEvent.pageX - start.x : gesture.dx;
-          const dy = start ? event.nativeEvent.pageY - start.y : gesture.dy;
-          const absDx = Math.abs(dx);
-          const absDy = Math.abs(dy);
-          return absDx > ACTIVATE_DX && absDx > absDy * HORIZONTAL_RATIO;
-        },
-        onPanResponderTerminationRequest: () => false,
-        onPanResponderMove: (event, gesture) => {
-          const { hasPrev: canPrev, hasNext: canNext, screenWidth: width } = stateRef.current;
-          const start = startPointRef.current;
-          const dx = start ? event.nativeEvent.pageX - start.x : gesture.dx;
-          const canMove = dx < 0 ? canNext : canPrev;
-          const maxDrag = Math.max(220, width * 0.85);
-          const offset = canMove
-            ? Math.max(-maxDrag, Math.min(maxDrag, dx * 0.92))
-            : Math.max(-38, Math.min(38, dx * 0.22));
-          swipeX.setValue(offset);
-        },
-        onPanResponderRelease: (event, gesture) => {
-          const {
-            hasPrev: canPrev,
-            hasNext: canNext,
-            onPrev: goPrevFn,
-            onNext: goNextFn,
-            screenWidth: width,
-          } = stateRef.current;
-          const start = startPointRef.current;
-          const dx = start ? event.nativeEvent.pageX - start.x : gesture.dx;
-          startPointRef.current = null;
+      // Reject multi-touch (e.g. pinch) without falsely blocking single-finger drags
+      // if RN's pre-grant `gesture.numberActiveTouches` hasn't synced yet.
+      if (event.nativeEvent.touches.length > 1 || gesture.numberActiveTouches > 1) {
+        return false;
+      }
 
-          const shouldGoNext =
-            canNext &&
-            (dx < -COMMIT_DX || (dx < -FLICK_MIN_DX && gesture.vx < -FLICK_VELOCITY));
-          const shouldGoPrev =
-            canPrev &&
-            (dx > COMMIT_DX || (dx > FLICK_MIN_DX && gesture.vx > FLICK_VELOCITY));
+      const start = startPointRef.current;
+      const startX = start ? start.x : event.nativeEvent.pageX;
+      if (startX < EDGE_GUARD_PX || startX > width - EDGE_GUARD_PX) {
+        return false;
+      }
 
-          if (shouldGoNext || shouldGoPrev) {
-            isAnimatingRef.current = true;
-            Haptics.selectionAsync().catch(() => {});
+      const dx = start ? event.nativeEvent.pageX - start.x : gesture.dx;
+      const dy = start ? event.nativeEvent.pageY - start.y : gesture.dy;
+      const absDx = Math.abs(dx);
+      const absDy = Math.abs(dy);
+      return absDx > ACTIVATE_DX && absDx > absDy * HORIZONTAL_RATIO;
+    };
 
-            const travel = Math.max(320, width);
-            const exitTo = shouldGoNext ? -travel : travel;
-            const enterFrom = shouldGoNext ? travel : -travel;
+    return PanResponder.create({
+      onStartShouldSetPanResponder: () => false,
+      onStartShouldSetPanResponderCapture: (event) => {
+        const { pageX, pageY } = event.nativeEvent;
+        startPointRef.current = { x: pageX, y: pageY };
+        return false;
+      },
+      onMoveShouldSetPanResponder: shouldClaimHorizontalSwipe,
+      onMoveShouldSetPanResponderCapture: shouldClaimHorizontalSwipe,
+      onPanResponderTerminationRequest: () => false,
+      onPanResponderMove: (event, gesture) => {
+        const { hasPrev: canPrev, hasNext: canNext, screenWidth: width } = stateRef.current;
+        const start = startPointRef.current;
+        const dx = start ? event.nativeEvent.pageX - start.x : gesture.dx;
+        const canMove = dx < 0 ? canNext : canPrev;
+        const maxDrag = Math.max(220, width * 0.85);
+        const offset = canMove
+          ? Math.max(-maxDrag, Math.min(maxDrag, dx * 0.92))
+          : Math.max(-38, Math.min(38, dx * 0.22));
+        swipeX.setValue(offset);
+      },
+      onPanResponderRelease: (event, gesture) => {
+        const {
+          hasPrev: canPrev,
+          hasNext: canNext,
+          onPrev: goPrevFn,
+          onNext: goNextFn,
+          screenWidth: width,
+        } = stateRef.current;
+        const start = startPointRef.current;
+        const dx = start ? event.nativeEvent.pageX - start.x : gesture.dx;
+        startPointRef.current = null;
 
-            Animated.timing(swipeX, {
-              toValue: exitTo,
-              duration: 145,
-              easing: Easing.out(Easing.cubic),
-              useNativeDriver: true,
-            }).start(() => {
-              if (shouldGoNext) goNextFn();
-              else goPrevFn();
+        const shouldGoNext =
+          canNext &&
+          (dx < -COMMIT_DX || (dx < -FLICK_MIN_DX && gesture.vx < -FLICK_VELOCITY));
+        const shouldGoPrev =
+          canPrev &&
+          (dx > COMMIT_DX || (dx > FLICK_MIN_DX && gesture.vx > FLICK_VELOCITY));
 
-              swipeX.setValue(enterFrom);
-              // Let React commit the new question/media off-screen before sliding it in
-              requestAnimationFrame(() => {
-                Animated.timing(swipeX, {
-                  toValue: 0,
-                  duration: 200,
-                  easing: Easing.out(Easing.cubic),
-                  useNativeDriver: true,
-                }).start(() => {
-                  isAnimatingRef.current = false;
-                });
+        if (shouldGoNext || shouldGoPrev) {
+          isAnimatingRef.current = true;
+          Haptics.selectionAsync().catch(() => {});
+
+          const travel = Math.max(320, width);
+          const exitTo = shouldGoNext ? -travel : travel;
+          const enterFrom = shouldGoNext ? travel : -travel;
+
+          Animated.timing(swipeX, {
+            toValue: exitTo,
+            duration: 145,
+            easing: Easing.out(Easing.cubic),
+            useNativeDriver: true,
+          }).start(() => {
+            if (shouldGoNext) goNextFn();
+            else goPrevFn();
+
+            swipeX.setValue(enterFrom);
+            // Let React commit the new question/media off-screen before sliding it in
+            requestAnimationFrame(() => {
+              Animated.timing(swipeX, {
+                toValue: 0,
+                duration: 200,
+                easing: Easing.out(Easing.cubic),
+                useNativeDriver: true,
+              }).start(() => {
+                isAnimatingRef.current = false;
               });
             });
-            return;
-          }
+          });
+          return;
+        }
 
-          Animated.spring(swipeX, {
-            toValue: 0,
-            speed: 24,
-            bounciness: 4,
-            useNativeDriver: true,
-          }).start();
-        },
-        onPanResponderTerminate: () => {
-          startPointRef.current = null;
-          Animated.spring(swipeX, {
-            toValue: 0,
-            speed: 24,
-            bounciness: 4,
-            useNativeDriver: true,
-          }).start();
-        },
-      }),
-    [swipeX]
-  );
+        Animated.spring(swipeX, {
+          toValue: 0,
+          speed: 24,
+          bounciness: 4,
+          useNativeDriver: true,
+        }).start();
+      },
+      onPanResponderTerminate: () => {
+        startPointRef.current = null;
+        Animated.spring(swipeX, {
+          toValue: 0,
+          speed: 24,
+          bounciness: 4,
+          useNativeDriver: true,
+        }).start();
+      },
+    });
+  }, [swipeX]);
 
   return {
     panHandlers: panResponder.panHandlers,
