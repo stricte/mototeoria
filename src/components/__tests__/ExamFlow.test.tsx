@@ -159,4 +159,96 @@ describe("Exam mode end-to-end flow on Web", () => {
       expect(item.lastAnswer).toBeNull();
     }
   });
+
+  it("navigates between questions in post-exam review modal via buttons, keyboard arrows, and touch swipe respecting active filter", async () => {
+    const questions = buildFullWordTestCatalog();
+    stubCatalogFetch(questions);
+
+    render(<App />);
+
+    await waitFor(() => {
+      expect(screen.getByText(/Rozwiązano 0 \/ 32/i)).toBeInTheDocument();
+    });
+
+    // Start exam, answer Q1 correctly ("T"), advance to Q2, answer Q2 wrongly ("N"), finish early
+    fireEvent.click(screen.getByRole("button", { name: /Otwórz tryb egzaminu państwowego/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Rozpocznij egzamin/i }));
+
+    fireEvent.click(screen.getByRole("button", { name: /START · Pokaż materiał teraz/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^T\s*Tak$/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Następne pytanie/i }));
+
+    fireEvent.click(screen.getByRole("button", { name: /START · Pokaż materiał teraz/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^N\s*Nie$/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^Zakończ$/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Zakończ i sprawdź wynik/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText("WYNIK NEGATYWNY")).toBeInTheDocument();
+    });
+
+    // Open question 1 in review modal (filter = "all")
+    const reviewHeading = screen.getByText(/Przegląd pytań \(32\)/i);
+    const reviewSection = reviewHeading.closest("section")!;
+    const allReviewButtons = Array.from(reviewSection.querySelectorAll("button")).filter((btn) =>
+      /Podst\.|Spec\./i.test(btn.textContent ?? "")
+    );
+    fireEvent.click(allReviewButtons[0]);
+    const dialog = screen.getByRole("dialog", { name: /Podgląd pytania z egzaminu/i });
+    expect(dialog).toHaveTextContent("Pytanie 1 / 32");
+
+    const prevBtn = screen.getByRole("button", { name: /Poprzednie/i });
+    const nextBtn = screen.getByRole("button", { name: /Następne/i });
+    expect(prevBtn).toBeDisabled();
+    expect(nextBtn).not.toBeDisabled();
+
+    // Navigate forward & back via buttons
+    fireEvent.click(nextBtn);
+    expect(dialog).toHaveTextContent("Pytanie 2 / 32");
+    expect(prevBtn).not.toBeDisabled();
+
+    fireEvent.click(prevBtn);
+    expect(dialog).toHaveTextContent("Pytanie 1 / 32");
+
+    // Navigate via keyboard ArrowRight / ArrowLeft
+    fireEvent.keyDown(window, { key: "ArrowRight" });
+    expect(dialog).toHaveTextContent("Pytanie 2 / 32");
+    fireEvent.keyDown(window, { key: "ArrowLeft" });
+    expect(dialog).toHaveTextContent("Pytanie 1 / 32");
+
+    // Navigate via horizontal touch swipe (swipe left -> Q2)
+    // jsdom matchesMedia is undefined so prefersReducedMotion() is false; swipe triggers after 135ms exit timer
+    const swipeArea = dialog.querySelector(".overflow-x-hidden") as HTMLElement;
+    fireEvent.touchStart(swipeArea, {
+      touches: [{ clientX: 260, clientY: 200 }],
+    });
+    fireEvent.touchMove(swipeArea, {
+      touches: [{ clientX: 120, clientY: 205 }],
+    });
+    fireEvent.touchEnd(swipeArea, {
+      changedTouches: [{ clientX: 120, clientY: 205 }],
+    });
+
+    await waitFor(() => {
+      expect(dialog).toHaveTextContent("Pytanie 2 / 32");
+    });
+
+    // Escape closes modal
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: /Podgląd pytania z egzaminu/i })).not.toBeInTheDocument();
+
+    // Filter to "Błędne (31)" (Q1 was correct, so first wrong question is Q2)
+    fireEvent.click(screen.getByRole("button", { name: /Błędne \(31\)/i }));
+    const wrongReviewButtons = Array.from(reviewSection.querySelectorAll("button")).filter((btn) =>
+      /Podst\.|Spec\./i.test(btn.textContent ?? "")
+    );
+    fireEvent.click(wrongReviewButtons[0]);
+    const filteredDialog = screen.getByRole("dialog", { name: /Podgląd pytania z egzaminu/i });
+    expect(filteredDialog).toHaveTextContent("Pytanie 2 / 32");
+    expect(filteredDialog).toHaveTextContent("Błędne 1 / 31");
+    expect(screen.getByRole("button", { name: /Poprzednie/i })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: /Następne/i }));
+    expect(filteredDialog).toHaveTextContent("Pytanie 3 / 32");
+    expect(filteredDialog).toHaveTextContent("Błędne 2 / 31");
+  });
 });

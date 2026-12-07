@@ -3,18 +3,21 @@ import {
   BookmarkCheck,
   BookmarkPlus,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   HelpCircle,
   RotateCcw,
   X,
   XCircle,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   computeExamDetailedStats,
   formatExamClockMmSs,
   WORD_EXAM_CONFIG,
 } from "../../../shared/exam-core";
+import { useWebSwipeTransition } from "../../hooks/useWebSwipeTransition";
 import { formatTimestampPl } from "../../lib/catalog";
 import type {
   ExamHistoryEntry,
@@ -52,6 +55,7 @@ export function ExamSummary({
   const [filter, setFilter] = useState<ReviewFilter>("all");
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
   const [addingReview, setAddingReview] = useState(false);
+  const modalScrollRef = useRef<HTMLDivElement | null>(null);
 
   const detailed = useMemo(() => computeExamDetailedStats(entry), [entry]);
 
@@ -81,6 +85,81 @@ export function ExamSummary({
           question: questionIndex.get(entry.answers[selectedIndex].questionId),
         }
       : null;
+
+  const currentFilteredPos = useMemo(() => {
+    if (selectedIndex === null) return -1;
+    return filteredAnswers.findIndex((item) => item.idx === selectedIndex);
+  }, [filteredAnswers, selectedIndex]);
+
+  const hasPrevReview = currentFilteredPos > 0;
+  const hasNextReview =
+    currentFilteredPos >= 0 && currentFilteredPos < filteredAnswers.length - 1;
+
+  const goPrevReview = useCallback(() => {
+    if (currentFilteredPos > 0) {
+      setSelectedIndex(filteredAnswers[currentFilteredPos - 1].idx);
+    }
+  }, [currentFilteredPos, filteredAnswers]);
+
+  const goNextReview = useCallback(() => {
+    if (currentFilteredPos >= 0 && currentFilteredPos < filteredAnswers.length - 1) {
+      setSelectedIndex(filteredAnswers[currentFilteredPos + 1].idx);
+    }
+  }, [currentFilteredPos, filteredAnswers]);
+
+  const {
+    stageRef: reviewStageRef,
+    markButtonTransition: markReviewTransition,
+    touchHandlers: reviewSwipeHandlers,
+  } = useWebSwipeTransition({
+    enabled: Boolean(inspectedItem),
+    activeKey: inspectedItem ? `${inspectedItem.idx}-${inspectedItem.answer.questionId}` : null,
+    hasPrev: hasPrevReview,
+    hasNext: hasNextReview,
+    onPrev: goPrevReview,
+    onNext: goNextReview,
+  });
+
+  const handlePrevReview = useCallback(() => {
+    if (!hasPrevReview) return;
+    markReviewTransition("prev");
+    goPrevReview();
+  }, [goPrevReview, hasPrevReview, markReviewTransition]);
+
+  const handleNextReview = useCallback(() => {
+    if (!hasNextReview) return;
+    markReviewTransition("next");
+    goNextReview();
+  }, [goNextReview, hasNextReview, markReviewTransition]);
+
+  // Scroll modal back to top when switching inspected question
+  useEffect(() => {
+    if (selectedIndex === null) return;
+    if (modalScrollRef.current) {
+      modalScrollRef.current.scrollTop = 0;
+    }
+  }, [selectedIndex]);
+
+  // Keyboard navigation while review modal is open (ArrowLeft / ArrowRight / Escape)
+  useEffect(() => {
+    if (!inspectedItem) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA") return;
+      if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        handlePrevReview();
+      } else if (e.key === "ArrowRight") {
+        e.preventDefault();
+        handleNextReview();
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        setSelectedIndex(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [handleNextReview, handlePrevReview, inspectedItem]);
 
   const pointDiff = entry.score - entry.passThreshold;
   const finishReasonLabel =
@@ -391,106 +470,142 @@ export function ExamSummary({
               </button>
             </div>
 
-            <div className="space-y-3.5 overflow-y-auto p-4">
-              {inspectedItem.question ? (
-                <>
-                  <MediaViewer
-                    questionId={inspectedItem.question.id}
-                    mediaPath={inspectedItem.question.media}
-                  />
-                  <h4 className="text-base leading-snug font-medium text-slate-50">
-                    {inspectedItem.question.text}
-                  </h4>
+            <div
+              ref={modalScrollRef}
+              className="overflow-x-hidden overflow-y-auto p-4"
+              {...reviewSwipeHandlers}
+            >
+              <div ref={reviewStageRef} className="space-y-3.5">
+                {inspectedItem.question ? (
+                  <>
+                    <MediaViewer
+                      questionId={inspectedItem.question.id}
+                      mediaPath={inspectedItem.question.media}
+                    />
+                    <h4 className="text-base leading-snug font-medium text-slate-50">
+                      {inspectedItem.question.text}
+                    </h4>
 
-                  <div className="space-y-2">
-                    {Object.entries(inspectedItem.question.choices).map(([key, label]) => {
-                      const isRight = key === inspectedItem.answer.correctAnswer;
-                      const isUserPick = key === inspectedItem.answer.selectedChoice;
-                      return (
-                        <div
-                          key={key}
-                          className={`flex items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-sm ${
-                            isRight
-                              ? "border-emerald-500 bg-emerald-500/20 text-emerald-100"
-                              : isUserPick
-                                ? "border-rose-500 bg-rose-500/20 text-rose-100"
-                                : "border-slate-800 bg-slate-900/60 text-slate-400"
-                          }`}
-                        >
-                          <span className="flex items-center gap-2.5">
-                            <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-slate-950/60 text-xs font-bold">
-                              {key}
+                    <div className="space-y-2">
+                      {Object.entries(inspectedItem.question.choices).map(([key, label]) => {
+                        const isRight = key === inspectedItem.answer.correctAnswer;
+                        const isUserPick = key === inspectedItem.answer.selectedChoice;
+                        return (
+                          <div
+                            key={key}
+                            className={`flex items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-sm ${
+                              isRight
+                                ? "border-emerald-500 bg-emerald-500/20 text-emerald-100"
+                                : isUserPick
+                                  ? "border-rose-500 bg-rose-500/20 text-rose-100"
+                                  : "border-slate-800 bg-slate-900/60 text-slate-400"
+                            }`}
+                          >
+                            <span className="flex items-center gap-2.5">
+                              <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-slate-950/60 text-xs font-bold">
+                                {key}
+                              </span>
+                              <span>{label}</span>
                             </span>
-                            <span>{label}</span>
-                          </span>
-                          {isRight && <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />}
-                          {isUserPick && !isRight && (
-                            <XCircle className="h-4 w-4 shrink-0 text-rose-400" />
-                          )}
+                            {isRight && (
+                              <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+                            )}
+                            {isUserPick && !isRight && (
+                              <XCircle className="h-4 w-4 shrink-0 text-rose-400" />
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {inspectedItem.answer.selectedChoice === null && (
+                      <p className="rounded-xl border border-amber-500/30 bg-amber-950/30 px-3 py-2 text-xs text-amber-200">
+                        {inspectedItem.answer.timedOut
+                          ? "Nie zaznaczono odpowiedzi przed upływem czasu."
+                          : "Brak udzielonej odpowiedzi."}
+                      </p>
+                    )}
+
+                    {(() => {
+                      const qId = inspectedItem.question.id;
+                      const prog = progressMap.get(qId);
+                      const needsReview = Boolean(prog?.needsReview);
+                      const needsExplanation = Boolean(prog?.needsExplanation);
+                      return (
+                        <div className="flex flex-wrap gap-2 border-t border-slate-800 pt-3">
+                          <button
+                            type="button"
+                            onClick={() => onToggleExplanationQuestion(qId, !needsExplanation)}
+                            className={`inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium ${
+                              needsExplanation
+                                ? "border-amber-400/70 bg-amber-500/20 text-amber-200"
+                                : "border-slate-700 bg-slate-800/70 text-slate-300"
+                            }`}
+                          >
+                            <HelpCircle className="h-4 w-4" />
+                            <span>{needsExplanation ? "Do wyjaśnienia ✓" : "Do wyjaśnienia"}</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => onToggleReviewQuestion(qId, !needsReview)}
+                            className={`inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium ${
+                              needsReview
+                                ? "border-rose-400/70 bg-rose-500/20 text-rose-200"
+                                : "border-slate-700 bg-slate-800/70 text-slate-300"
+                            }`}
+                          >
+                            {needsReview ? (
+                              <>
+                                <BookmarkCheck className="h-4 w-4" />
+                                <span>W powtórkach ✓</span>
+                              </>
+                            ) : (
+                              <>
+                                <BookmarkPlus className="h-4 w-4" />
+                                <span>Dodaj do powtórek</span>
+                              </>
+                            )}
+                          </button>
                         </div>
                       );
-                    })}
-                  </div>
+                    })()}
+                  </>
+                ) : (
+                  <p className="text-xs text-slate-400">
+                    Pytanie #{inspectedItem.answer.questionId} nie istnieje w aktualnej wersji
+                    katalogu.
+                  </p>
+                )}
+              </div>
+            </div>
 
-                  {inspectedItem.answer.selectedChoice === null && (
-                    <p className="rounded-xl border border-amber-500/30 bg-amber-950/30 px-3 py-2 text-xs text-amber-200">
-                      {inspectedItem.answer.timedOut
-                        ? "Nie zaznaczono odpowiedzi przed upływem czasu."
-                        : "Brak udzielonej odpowiedzi."}
-                    </p>
-                  )}
+            <div className="flex items-center justify-between gap-2 border-t border-slate-800 px-3 py-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))]">
+              <button
+                type="button"
+                disabled={!hasPrevReview}
+                onClick={handlePrevReview}
+                className="inline-flex min-h-[44px] items-center gap-1 rounded-xl border border-slate-800 bg-slate-900 px-3.5 text-xs font-semibold text-slate-200 transition active:scale-95 hover:bg-slate-800 disabled:opacity-40 disabled:active:scale-100 sm:text-sm"
+              >
+                <ChevronLeft className="h-4 w-4" />
+                <span>Poprzednie</span>
+              </button>
 
-                  {(() => {
-                    const qId = inspectedItem.question.id;
-                    const prog = progressMap.get(qId);
-                    const needsReview = Boolean(prog?.needsReview);
-                    const needsExplanation = Boolean(prog?.needsExplanation);
-                    return (
-                      <div className="flex flex-wrap gap-2 border-t border-slate-800 pt-3">
-                        <button
-                          type="button"
-                          onClick={() => onToggleExplanationQuestion(qId, !needsExplanation)}
-                          className={`inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium ${
-                            needsExplanation
-                              ? "border-amber-400/70 bg-amber-500/20 text-amber-200"
-                              : "border-slate-700 bg-slate-800/70 text-slate-300"
-                          }`}
-                        >
-                          <HelpCircle className="h-4 w-4" />
-                          <span>{needsExplanation ? "Do wyjaśnienia ✓" : "Do wyjaśnienia"}</span>
-                        </button>
+              <span className="truncate text-center text-xs font-medium text-slate-400">
+                {filter === "all"
+                  ? `${currentFilteredPos + 1} / ${filteredAnswers.length}`
+                  : `${filter === "incorrect" ? "Błędne" : "Poprawne"} ${currentFilteredPos + 1} / ${filteredAnswers.length}`}
+              </span>
 
-                        <button
-                          type="button"
-                          onClick={() => onToggleReviewQuestion(qId, !needsReview)}
-                          className={`inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium ${
-                            needsReview
-                              ? "border-rose-400/70 bg-rose-500/20 text-rose-200"
-                              : "border-slate-700 bg-slate-800/70 text-slate-300"
-                          }`}
-                        >
-                          {needsReview ? (
-                            <>
-                              <BookmarkCheck className="h-4 w-4" />
-                              <span>W powtórkach ✓</span>
-                            </>
-                          ) : (
-                            <>
-                              <BookmarkPlus className="h-4 w-4" />
-                              <span>Dodaj do powtórek</span>
-                            </>
-                          )}
-                        </button>
-                      </div>
-                    );
-                  })()}
-                </>
-              ) : (
-                <p className="text-xs text-slate-400">
-                  Pytanie #{inspectedItem.answer.questionId} nie istnieje w aktualnej wersji
-                  katalogu.
-                </p>
-              )}
+              <button
+                type="button"
+                disabled={!hasNextReview}
+                onClick={handleNextReview}
+                className="inline-flex min-h-[44px] items-center gap-1 rounded-xl bg-amber-500 px-3.5 text-xs font-semibold text-slate-950 transition active:scale-95 hover:bg-amber-400 disabled:opacity-40 disabled:active:scale-100 sm:text-sm"
+              >
+                <span>Następne</span>
+                <ChevronRight className="h-4 w-4" />
+              </button>
             </div>
           </div>
         </div>
