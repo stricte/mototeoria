@@ -32,6 +32,7 @@ import {
   FILTER_LABELS,
   getFilteredQuestions,
 } from "../shared/catalog-core";
+import { getExamAutoReviewQuestionIds } from "../shared/exam-core";
 import {
   applyAnswerToProgress,
   buildExportPayload,
@@ -759,10 +760,34 @@ function MotoTeoriaApp() {
     setSession(freshSession);
   }, [questions]);
 
-  const handleExamFinished = useCallback(async (entry: ExamHistoryEntry) => {
-    const updated = await mobileDb.saveExamHistoryEntry(entry);
-    setExamHistory(updated);
-  }, []);
+  const handleExamFinished = useCallback(
+    async (entry: ExamHistoryEntry) => {
+      const autoReviewIds = getExamAutoReviewQuestionIds(entry);
+      const now = Date.now();
+      const [updatedHistory, updatedReviewItems] = await Promise.all([
+        mobileDb.saveExamHistoryEntry(entry),
+        autoReviewIds.length > 0
+          ? mobileDb.markManyNeedsReview(autoReviewIds, now)
+          : Promise.resolve([]),
+      ]);
+      setExamHistory(updatedHistory);
+      if (updatedReviewItems.length > 0) {
+        setProgressMap((prev) => {
+          const next = new Map(prev);
+          for (const item of updatedReviewItems) {
+            next.set(item.questionId, item);
+          }
+          return next;
+        });
+        showToast(
+          updatedReviewItems.length === 1
+            ? "1 błędne pytanie dodano automatycznie do „Do powtórki”"
+            : `Dodano automatycznie ${updatedReviewItems.length} błędnych pytań do „Do powtórki”`
+        );
+      }
+    },
+    [showToast]
+  );
 
   const handleDeleteExamHistory = useCallback(
     async (id: string) => {

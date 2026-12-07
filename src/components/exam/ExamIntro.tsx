@@ -65,8 +65,9 @@ export function ExamIntro({
           </h2>
           <p className="text-xs leading-relaxed text-slate-400 sm:text-sm">
             Przebieg, losowanie pytań, limity czasu i punktacja są odwzorowane 1:1 według zasad
-            egzaminu w WORD. Wynik nie zmienia głównego postępu nauki — błędne pytania dodasz do
-            powtórek jednym kliknięciem na końcu.
+            egzaminu w WORD. Błędne odpowiedzi (i pytania z przekroczonym czasem) automatycznie
+            trafiają do zakładki „Do powtórki” bez zmiany licznika rozwiązanych pytań w trybie
+            nauki.
           </p>
         </div>
 

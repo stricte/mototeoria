@@ -232,13 +232,15 @@ export function ExamSummary({
               {unreviewedIncorrectIds.length === 0 ? (
                 <>
                   <BookmarkCheck className="h-4 w-4" />
-                  <span>Błędne są w „Do powtórki”</span>
+                  <span>Błędne dodane do „Do powtórki”</span>
                 </>
               ) : (
                 <>
                   <BookmarkPlus className="h-4 w-4" />
                   <span>
-                    Dodaj błędne do powtórek ({unreviewedIncorrectIds.length})
+                    {entry.finishReason === "ended_early"
+                      ? `Dodaj pozostałe pominięte do powtórek (${unreviewedIncorrectIds.length})`
+                      : `Dodaj błędne do powtórek (${unreviewedIncorrectIds.length})`}
                   </span>
                 </>
               )}

@@ -604,6 +604,26 @@ export function computeExamDetailedStats(entry: ExamHistoryEntry): ExamDetailedS
   };
 }
 
+/**
+ * Returns question IDs that should be automatically added to "Do powtórki" when an exam finishes:
+ * - every question answered incorrectly,
+ * - every question that timed out,
+ * - every skipped question on a fully completed exam.
+ * Unreached questions left unanswered when ending an exam early ("Zakończ") are excluded.
+ */
+export function getExamAutoReviewQuestionIds(entry: ExamHistoryEntry): string[] {
+  const ids: string[] = [];
+  for (const ans of entry.answers) {
+    if (ans.isCorrect) continue;
+    const isWrongAnswer = ans.selectedChoice !== null;
+    const isSkippedOnCompleted = entry.finishReason === "completed" && ans.selectedChoice === null;
+    if (isWrongAnswer || ans.timedOut || isSkippedOnCompleted) {
+      ids.push(ans.questionId);
+    }
+  }
+  return ids;
+}
+
 export function formatExamClockMmSs(ms: number): string {
   const totalSeconds = Math.max(0, Math.ceil(ms / 1000));
   const minutes = Math.floor(totalSeconds / 60);
