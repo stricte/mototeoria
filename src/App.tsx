@@ -622,34 +622,6 @@ export function App() {
     [activeQuestion, showToast]
   );
 
-  const handleJumpToRecent = useCallback(() => {
-    if (!recentProgress) return;
-    const targetId = recentProgress.questionId;
-    if (filteredQuestions.some((q) => q.id === targetId)) {
-      navigateInSession(targetId);
-      return;
-    }
-    const currentList = getFilteredQuestions(questions, session.activeFilter, progressMap);
-    if (currentList.some((q) => q.id === targetId)) {
-      navigateInSession(targetId, session.activeFilter, { clearSearch: true });
-      if (hasActiveSearch) {
-        showToast(`Wyczyszczono wyszukiwanie, aby otworzyć #${targetId}`);
-      }
-    } else {
-      navigateInSession(targetId, "all", { clearSearch: true });
-      showToast(`Przełączono na „Wszystkie”, aby otworzyć #${targetId}`);
-    }
-  }, [
-    filteredQuestions,
-    hasActiveSearch,
-    navigateInSession,
-    progressMap,
-    questions,
-    recentProgress,
-    session.activeFilter,
-    showToast,
-  ]);
-
   const handleReturnFromDeepLink = useCallback(() => {
     setDeepLinkQuestionId(null);
     const resumeId =
@@ -929,11 +901,6 @@ export function App() {
     [showToast]
   );
 
-  const recentResumeId =
-    recentProgress && activeQuestion && recentProgress.questionId !== activeQuestion.id
-      ? recentProgress.questionId
-      : null;
-
   const examPassedCount = useMemo(
     () => examHistory.filter((entry) => entry.passed).length,
     [examHistory]
@@ -1003,8 +970,6 @@ export function App() {
         onSelectFilter={handleSelectFilter}
         onOpenExam={() => setAppMode("exam")}
         onOpenStats={() => setIsStatsOpen(true)}
-        recentResumeQuestionId={recentResumeId}
-        onJumpToRecent={handleJumpToRecent}
         searchQuery={searchQuery}
         onSearchQueryChange={handleSearchQueryChange}
         isSearchOpen={isSearchOpen}

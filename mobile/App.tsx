@@ -908,14 +908,6 @@ function MotoTeoriaApp() {
     [showToast]
   );
 
-  const recentResumeQuestionId =
-    recentProgress &&
-    activeQuestion &&
-    recentProgress.questionId !== activeQuestion.id &&
-    questionIndex.has(recentProgress.questionId)
-      ? recentProgress.questionId
-      : null;
-
   const examPassedCount = useMemo(
     () => examHistory.filter((entry) => entry.passed).length,
     [examHistory]
@@ -1007,10 +999,6 @@ function MotoTeoriaApp() {
         onSelectFilter={handleSelectFilter}
         onOpenExam={() => setAppMode("exam")}
         onOpenStats={() => setIsStatsOpen(true)}
-        recentResumeQuestionId={recentResumeQuestionId}
-        onJumpToRecent={() => {
-          if (recentResumeQuestionId) handleJumpToQuestionId(recentResumeQuestionId);
-        }}
         searchQuery={searchQuery}
         onSearchQueryChange={handleSearchQueryChange}
         isSearchOpen={isSearchOpen}
