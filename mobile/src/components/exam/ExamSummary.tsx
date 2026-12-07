@@ -1,6 +1,8 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
-import { useMemo, useState } from "react";
+import * as Haptics from "expo-haptics";
+import { type ComponentRef, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  Animated,
   Modal,
   Pressable,
   ScrollView,
@@ -8,7 +10,7 @@ import {
   Text,
   View,
 } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { formatTimestampPl } from "../../../../shared/catalog-core";
 import {
   computeExamDetailedStats,
@@ -20,6 +22,7 @@ import type {
   Question,
   QuestionProgress,
 } from "../../../../shared/types";
+import { useSwipeNavigation } from "../../hooks/useSwipeNavigation";
 import { COLORS } from "../../theme";
 import { MediaViewer } from "../MediaViewer";
 
@@ -48,6 +51,8 @@ export function ExamSummary({
   onBackToIntro,
   onExitExamMode,
 }: ExamSummaryProps) {
+  const insets = useSafeAreaInsets();
+  const detailScrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const [filter, setFilter] = useState<ReviewFilter>("all");
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
   const [addingReview, setAddingReview] = useState(false);
@@ -82,6 +87,42 @@ export function ExamSummary({
           question: questionIndex.get(entry.answers[selectedIndex].questionId),
         }
       : null;
+
+  const currentFilteredPos = useMemo(() => {
+    if (selectedIndex === null) return -1;
+    return filteredAnswers.findIndex((item) => item.idx === selectedIndex);
+  }, [filteredAnswers, selectedIndex]);
+
+  const hasPrevReview = currentFilteredPos > 0;
+  const hasNextReview =
+    currentFilteredPos >= 0 && currentFilteredPos < filteredAnswers.length - 1;
+
+  const handlePrevReview = useCallback(() => {
+    if (currentFilteredPos > 0) {
+      setSelectedIndex(filteredAnswers[currentFilteredPos - 1].idx);
+    }
+  }, [currentFilteredPos, filteredAnswers]);
+
+  const handleNextReview = useCallback(() => {
+    if (currentFilteredPos >= 0 && currentFilteredPos < filteredAnswers.length - 1) {
+      setSelectedIndex(filteredAnswers[currentFilteredPos + 1].idx);
+    }
+  }, [currentFilteredPos, filteredAnswers]);
+
+  const { panHandlers: reviewSwipePanHandlers, animatedStyle: reviewSwipeStyle } =
+    useSwipeNavigation({
+      enabled: Boolean(inspected),
+      hasPrev: hasPrevReview,
+      hasNext: hasNextReview,
+      onPrev: handlePrevReview,
+      onNext: handleNextReview,
+    });
+
+  useEffect(() => {
+    if (selectedIndex !== null) {
+      detailScrollRef.current?.scrollTo({ y: 0, animated: false });
+    }
+  }, [selectedIndex]);
 
   const pointDiff = entry.score - entry.passThreshold;
   const finishReasonLabel =
@@ -360,9 +401,9 @@ export function ExamSummary({
         animationType="slide"
         onRequestClose={() => setSelectedIndex(null)}
       >
-        <SafeAreaView style={styles.detailModal}>
+        <SafeAreaView style={styles.detailModal} edges={["top", "left", "right"]}>
           <View style={styles.detailHeader}>
-            <Text style={styles.detailTitle}>
+            <Text style={styles.detailTitle} numberOfLines={1}>
               {inspected
                 ? `Pytanie ${inspected.idx + 1}/${entry.answers.length} · #${inspected.answer.questionId} (${inspected.answer.earnedPoints}/${inspected.answer.points} pkt)`
                 : ""}
@@ -370,119 +411,186 @@ export function ExamSummary({
             <Pressable
               onPress={() => setSelectedIndex(null)}
               style={({ pressed }) => [styles.closeBtn, pressed && styles.pressed]}
+              accessibilityLabel="Zamknij podgląd"
             >
               <Ionicons name="close" size={20} color={COLORS.text} />
             </Pressable>
           </View>
 
           {inspected ? (
-            <ScrollView
-              style={styles.scroll}
-              contentContainerStyle={styles.content}
-              showsVerticalScrollIndicator={false}
-            >
-              {inspected.question ? (
-                <>
-                  <MediaViewer
-                    mediaPath={inspected.question.media}
-                    questionId={inspected.question.id}
-                  />
+            <>
+              <View
+                collapsable={false}
+                style={styles.detailSwipeWrap}
+                {...reviewSwipePanHandlers}
+              >
+                <ScrollView
+                  ref={detailScrollRef}
+                  style={styles.scroll}
+                  contentContainerStyle={styles.content}
+                  showsVerticalScrollIndicator={false}
+                >
+                  <Animated.View style={[styles.detailStage, reviewSwipeStyle]}>
+                    {inspected.question ? (
+                      <>
+                        <MediaViewer
+                          mediaPath={inspected.question.media}
+                          questionId={inspected.question.id}
+                        />
 
-                  <View style={styles.detailCard}>
-                    <Text style={styles.detailQuestionText}>{inspected.question.text}</Text>
+                        <View style={styles.detailCard}>
+                          <Text style={styles.detailQuestionText}>
+                            {inspected.question.text}
+                          </Text>
 
-                    <View style={styles.detailChoices}>
-                      {Object.entries(inspected.question.choices).map(([key, label]) => {
-                        const isRight = key === inspected.answer.correctAnswer;
-                        const isPick = key === inspected.answer.selectedChoice;
-                        return (
-                          <View
-                            key={key}
-                            style={[
-                              styles.detailChoice,
-                              isRight
-                                ? styles.detailChoiceRight
-                                : isPick
-                                  ? styles.detailChoiceWrong
-                                  : null,
-                            ]}
-                          >
-                            <Text style={styles.detailChoiceKey}>{key}</Text>
-                            <Text style={styles.detailChoiceLabel}>{label}</Text>
-                            {isRight ? (
-                              <Ionicons
-                                name="checkmark-circle"
-                                size={18}
-                                color={COLORS.emeraldLight}
-                              />
-                            ) : isPick ? (
-                              <Ionicons
-                                name="close-circle"
-                                size={18}
-                                color={COLORS.roseLight}
-                              />
-                            ) : null}
+                          <View style={styles.detailChoices}>
+                            {Object.entries(inspected.question.choices).map(([key, label]) => {
+                              const isRight = key === inspected.answer.correctAnswer;
+                              const isPick = key === inspected.answer.selectedChoice;
+                              return (
+                                <View
+                                  key={key}
+                                  style={[
+                                    styles.detailChoice,
+                                    isRight
+                                      ? styles.detailChoiceRight
+                                      : isPick
+                                        ? styles.detailChoiceWrong
+                                        : null,
+                                  ]}
+                                >
+                                  <Text style={styles.detailChoiceKey}>{key}</Text>
+                                  <Text style={styles.detailChoiceLabel}>{label}</Text>
+                                  {isRight ? (
+                                    <Ionicons
+                                      name="checkmark-circle"
+                                      size={18}
+                                      color={COLORS.emeraldLight}
+                                    />
+                                  ) : isPick ? (
+                                    <Ionicons
+                                      name="close-circle"
+                                      size={18}
+                                      color={COLORS.roseLight}
+                                    />
+                                  ) : null}
+                                </View>
+                              );
+                            })}
                           </View>
-                        );
-                      })}
-                    </View>
 
-                    {inspected.answer.selectedChoice === null ? (
-                      <Text style={styles.noAnswerNote}>
-                        {inspected.answer.timedOut
-                          ? "Nie zaznaczono odpowiedzi przed upływem czasu."
-                          : "Brak udzielonej odpowiedzi."}
-                      </Text>
-                    ) : null}
-
-                    {(() => {
-                      const qId = inspected.question.id;
-                      const prog = progressMap.get(qId);
-                      const needsReview = Boolean(prog?.needsReview);
-                      const needsExplanation = Boolean(prog?.needsExplanation);
-                      return (
-                        <View style={styles.flagRow}>
-                          <Pressable
-                            onPress={() => onToggleExplanationQuestion(qId, !needsExplanation)}
-                            style={[
-                              styles.flagBtn,
-                              needsExplanation && styles.flagBtnAmber,
-                            ]}
-                          >
-                            <Ionicons
-                              name="help-circle-outline"
-                              size={16}
-                              color={needsExplanation ? COLORS.amberLight : COLORS.textSecondary}
-                            />
-                            <Text style={styles.flagBtnText}>
-                              {needsExplanation ? "Do wyjaśnienia ✓" : "Do wyjaśnienia"}
+                          {inspected.answer.selectedChoice === null ? (
+                            <Text style={styles.noAnswerNote}>
+                              {inspected.answer.timedOut
+                                ? "Nie zaznaczono odpowiedzi przed upływem czasu."
+                                : "Brak udzielonej odpowiedzi."}
                             </Text>
-                          </Pressable>
+                          ) : null}
 
-                          <Pressable
-                            onPress={() => onToggleReviewQuestion(qId, !needsReview)}
-                            style={[styles.flagBtn, needsReview && styles.flagBtnRose]}
-                          >
-                            <Ionicons
-                              name={needsReview ? "bookmark" : "bookmark-outline"}
-                              size={16}
-                              color={needsReview ? COLORS.roseLight : COLORS.textSecondary}
-                            />
-                            <Text style={styles.flagBtnText}>
-                              {needsReview ? "W powtórkach ✓" : "Do powtórek"}
-                            </Text>
-                          </Pressable>
+                          {(() => {
+                            const qId = inspected.question.id;
+                            const prog = progressMap.get(qId);
+                            const needsReview = Boolean(prog?.needsReview);
+                            const needsExplanation = Boolean(prog?.needsExplanation);
+                            return (
+                              <View style={styles.flagRow}>
+                                <Pressable
+                                  onPress={() =>
+                                    onToggleExplanationQuestion(qId, !needsExplanation)
+                                  }
+                                  style={[
+                                    styles.flagBtn,
+                                    needsExplanation && styles.flagBtnAmber,
+                                  ]}
+                                >
+                                  <Ionicons
+                                    name="help-circle-outline"
+                                    size={16}
+                                    color={
+                                      needsExplanation
+                                        ? COLORS.amberLight
+                                        : COLORS.textSecondary
+                                    }
+                                  />
+                                  <Text style={styles.flagBtnText}>
+                                    {needsExplanation ? "Do wyjaśnienia ✓" : "Do wyjaśnienia"}
+                                  </Text>
+                                </Pressable>
+
+                                <Pressable
+                                  onPress={() => onToggleReviewQuestion(qId, !needsReview)}
+                                  style={[styles.flagBtn, needsReview && styles.flagBtnRose]}
+                                >
+                                  <Ionicons
+                                    name={needsReview ? "bookmark" : "bookmark-outline"}
+                                    size={16}
+                                    color={
+                                      needsReview ? COLORS.roseLight : COLORS.textSecondary
+                                    }
+                                  />
+                                  <Text style={styles.flagBtnText}>
+                                    {needsReview ? "W powtórkach ✓" : "Do powtórek"}
+                                  </Text>
+                                </Pressable>
+                              </View>
+                            );
+                          })()}
                         </View>
-                      );
-                    })()}
-                  </View>
-                </>
-              ) : (
-                <Text style={styles.emptyListText}>
-                  Pytanie #{inspected.answer.questionId} nie istnieje w aktualnej wersji katalogu.
+                      </>
+                    ) : (
+                      <Text style={styles.emptyListText}>
+                        Pytanie #{inspected.answer.questionId} nie istnieje w aktualnej wersji
+                        katalogu.
+                      </Text>
+                    )}
+                  </Animated.View>
+                </ScrollView>
+              </View>
+
+              <View
+                style={[styles.detailFooter, { paddingBottom: Math.max(insets.bottom, 10) }]}
+              >
+                <Pressable
+                  disabled={!hasPrevReview}
+                  onPress={() => {
+                    Haptics.selectionAsync().catch(() => {});
+                    handlePrevReview();
+                  }}
+                  style={({ pressed }) => [
+                    styles.detailNavBtn,
+                    !hasPrevReview && styles.detailNavDisabled,
+                    pressed && hasPrevReview && styles.pressed,
+                  ]}
+                  accessibilityLabel="Poprzednie pytanie"
+                >
+                  <Ionicons name="chevron-back" size={18} color={COLORS.textSecondary} />
+                  <Text style={styles.detailNavBtnText}>Poprz.</Text>
+                </Pressable>
+
+                <Text style={styles.detailNavCenter} numberOfLines={1}>
+                  {filter === "all"
+                    ? `${currentFilteredPos + 1} / ${filteredAnswers.length}`
+                    : `${filter === "incorrect" ? "Błędne" : "Poprawne"} ${currentFilteredPos + 1} / ${filteredAnswers.length}`}
                 </Text>
-              )}
-            </ScrollView>
+
+                <Pressable
+                  disabled={!hasNextReview}
+                  onPress={() => {
+                    Haptics.selectionAsync().catch(() => {});
+                    handleNextReview();
+                  }}
+                  style={({ pressed }) => [
+                    styles.detailNextBtn,
+                    !hasNextReview && styles.detailNavDisabled,
+                    pressed && hasNextReview && styles.pressed,
+                  ]}
+                  accessibilityLabel="Następne pytanie"
+                >
+                  <Text style={styles.detailNextBtnText}>Nast.</Text>
+                  <Ionicons name="chevron-forward" size={18} color={COLORS.bg} />
+                </Pressable>
+              </View>
+            </>
           ) : null}
         </SafeAreaView>
       </Modal>
@@ -910,6 +1018,66 @@ const styles = StyleSheet.create({
     color: COLORS.text,
     fontSize: 12,
     fontWeight: "600",
+  },
+  detailSwipeWrap: {
+    flex: 1,
+    overflow: "hidden",
+  },
+  detailStage: {
+    gap: 12,
+  },
+  detailFooter: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingTop: 10,
+    backgroundColor: COLORS.bg,
+    borderTopWidth: 1,
+    borderTopColor: COLORS.border,
+  },
+  detailNavBtn: {
+    minHeight: 44,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 3,
+    paddingHorizontal: 14,
+    borderRadius: 12,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+  detailNavBtnText: {
+    color: COLORS.textSecondary,
+    fontSize: 13,
+    fontWeight: "600",
+  },
+  detailNavCenter: {
+    flex: 1,
+    textAlign: "center",
+    color: COLORS.textMuted,
+    fontSize: 12,
+    fontWeight: "600",
+  },
+  detailNextBtn: {
+    minHeight: 44,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 3,
+    paddingHorizontal: 14,
+    borderRadius: 12,
+    backgroundColor: COLORS.amber,
+  },
+  detailNextBtnText: {
+    color: COLORS.bg,
+    fontSize: 13,
+    fontWeight: "700",
+  },
+  detailNavDisabled: {
+    opacity: 0.4,
   },
   pressed: {
     opacity: 0.78,
