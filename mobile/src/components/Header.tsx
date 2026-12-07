@@ -20,8 +20,6 @@ interface HeaderProps {
   onSelectFilter: (filter: FilterMode) => void;
   onOpenExam: () => void;
   onOpenStats: () => void;
-  recentResumeQuestionId: string | null;
-  onJumpToRecent: () => void;
   searchQuery: string;
   onSearchQueryChange: (query: string) => void;
   isSearchOpen: boolean;
@@ -62,8 +60,6 @@ export function Header({
   onSelectFilter,
   onOpenExam,
   onOpenStats,
-  recentResumeQuestionId,
-  onJumpToRecent,
   searchQuery,
   onSearchQueryChange,
   isSearchOpen,
@@ -117,20 +113,6 @@ export function Header({
         </View>
 
         <View style={styles.actionsRow}>
-          {recentResumeQuestionId && (
-            <Pressable
-              onPress={onJumpToRecent}
-              style={({ pressed }) => [
-                styles.recentBtn,
-                pressed && styles.pressed,
-              ]}
-              accessibilityLabel={`Wróć do ostatnio rozwiązanego pytania numer ${recentResumeQuestionId}`}
-            >
-              <Ionicons name="time-outline" size={14} color={COLORS.sky} />
-              <Text style={styles.recentBtnText}>#{recentResumeQuestionId}</Text>
-            </Pressable>
-          )}
-
           <Pressable
             onPress={onOpenExam}
             style={({ pressed }) => [
@@ -333,22 +315,6 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
-  },
-  recentBtn: {
-    minHeight: 36,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    paddingHorizontal: 8,
-    borderRadius: 9,
-    backgroundColor: COLORS.skySoft,
-    borderWidth: 1,
-    borderColor: COLORS.skyBorder,
-  },
-  recentBtnText: {
-    color: COLORS.skyText,
-    fontSize: 12,
-    fontWeight: "600",
   },
   actionBtn: {
     minHeight: 36,

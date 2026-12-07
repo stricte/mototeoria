@@ -1,4 +1,4 @@
-import { BarChart3, GraduationCap, History, Search, X } from "lucide-react";
+import { BarChart3, GraduationCap, Search, X } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { FILTER_LABELS } from "../lib/catalog";
 import type { SuggestedTopic } from "../lib/search";
@@ -10,8 +10,6 @@ interface HeaderProps {
   onSelectFilter: (filter: FilterMode) => void;
   onOpenExam: () => void;
   onOpenStats: () => void;
-  recentResumeQuestionId: string | null;
-  onJumpToRecent: () => void;
   searchQuery: string;
   onSearchQueryChange: (query: string) => void;
   isSearchOpen: boolean;
@@ -52,8 +50,6 @@ export function Header({
   onSelectFilter,
   onOpenExam,
   onOpenStats,
-  recentResumeQuestionId,
-  onJumpToRecent,
   searchQuery,
   onSearchQueryChange,
   isSearchOpen,
@@ -105,19 +101,6 @@ export function Header({
           </div>
 
           <div className="flex items-center gap-1.5">
-            {recentResumeQuestionId && (
-              <button
-                type="button"
-                onClick={onJumpToRecent}
-                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-sky-500/15 px-2.5 py-1.5 text-xs font-medium text-sky-300 ring-1 ring-sky-500/30 transition active:scale-95 hover:bg-sky-500/25"
-                title="Wróć do ostatnio rozwiązanego pytania"
-              >
-                <History className="h-3.5 w-3.5 shrink-0" />
-                <span className="hidden xs:inline">Ostatnie</span>
-                <span>#{recentResumeQuestionId}</span>
-              </button>
-            )}
-
             <button
               type="button"
               onClick={onOpenExam}
