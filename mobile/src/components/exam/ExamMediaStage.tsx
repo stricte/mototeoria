@@ -349,6 +349,7 @@ export function ExamMediaStage({
   if (isVideo) {
     return (
       <ExamVideoStage
+        key={question.id}
         uri={mediaUrl}
         phase={phase}
         phaseRemainingSec={phaseRemainingSec}

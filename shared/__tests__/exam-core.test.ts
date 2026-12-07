@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  collectRecentExamQuestionIds,
   computeExamDetailedStats,
   createExamSession,
   evaluateExamAnswers,
@@ -13,7 +14,7 @@ import {
   WORD_EXAM_CONFIG,
 } from "../exam-core";
 import { buildExportPayload, createDefaultSession, parseAndValidateExport } from "../progress-core";
-import type { ExamQuestionAnswer, Question, QuestionCatalog } from "../types";
+import type { ExamHistoryEntry, ExamQuestionAnswer, Question, QuestionCatalog } from "../types";
 
 const REAL_CATALOG: QuestionCatalog = JSON.parse(
   readFileSync(resolve(process.cwd(), "public/data/questions.json"), "utf8")
@@ -37,7 +38,7 @@ function makeTestQuestion(overrides: Partial<Question> & { id: string }): Questi
 }
 
 describe("WORD state exam generator (shared/exam-core)", () => {
-  it("draws exact WORD kat. A distribution across 100 runs on the real catalog without anomalies", () => {
+  it("draws exact WORD kat. A distribution across 100 runs with zero duplicate IDs, media, or text+media", () => {
     for (let run = 0; run < 100; run++) {
       const sheet = generateExamQuestions(REAL_CATALOG.questions);
       expect(sheet).toHaveLength(WORD_EXAM_CONFIG.totalQuestions);
@@ -45,6 +46,16 @@ describe("WORD state exam generator (shared/exam-core)", () => {
       // Unique IDs
       const ids = new Set(sheet.map((q) => q.id));
       expect(ids.size).toBe(32);
+
+      // Zero duplicate media files within the same exam
+      const nonNullMedia = sheet.map((q) => q.media).filter((m): m is string => Boolean(m));
+      expect(new Set(nonNullMedia).size).toBe(nonNullMedia.length);
+
+      // Zero duplicate (normalized text + media) pairs within the same exam
+      const textMediaKeys = sheet.map(
+        (q) => `${q.text.trim().toLowerCase().replace(/\s+/g, " ")}||${q.media ?? ""}`
+      );
+      expect(new Set(textMediaKeys).size).toBe(32);
 
       // First 20 are basic TAK/NIE, last 12 are specialist A/B/C
       const basic = sheet.slice(0, 20);
@@ -71,6 +82,86 @@ describe("WORD state exam generator (shared/exam-core)", () => {
       const totalPoints = sheet.reduce((sum, q) => sum + q.points, 0);
       expect(totalPoints).toBe(WORD_EXAM_CONFIG.maxScore); // 74
     }
+  });
+
+  it("avoids repeating questions across 10 consecutive exams using a 5-exam rolling history window", () => {
+    const history: ExamHistoryEntry[] = [];
+    const drawnSets: Set<string>[] = [];
+
+    for (let examIdx = 0; examIdx < 10; examIdx++) {
+      const recentIds = collectRecentExamQuestionIds(history, 5);
+      const sheet = generateExamQuestions(REAL_CATALOG.questions, Math.random, {
+        recentQuestionIds: recentIds,
+      });
+      const currentIds = new Set(sheet.map((q) => q.id));
+
+      // Must not overlap with any of the previous 5 exams
+      for (const id of currentIds) {
+        expect(recentIds.has(id)).toBe(false);
+      }
+
+      drawnSets.push(currentIds);
+      const finishedAt = 10_000 + examIdx * 1000;
+      const answers: ExamQuestionAnswer[] = sheet.map((q) => ({
+        questionId: q.id,
+        section: q.section,
+        points: q.points,
+        selectedChoice: q.answer,
+        correctAnswer: q.answer,
+        isCorrect: true,
+        earnedPoints: q.points,
+        timedOut: false,
+      }));
+      history.unshift(
+        evaluateExamAnswers(`exam_seq_${examIdx}`, answers, finishedAt - 500, finishedAt, "completed")
+      );
+    }
+
+    expect(drawnSets).toHaveLength(10);
+  });
+
+  it("ignores unreached questions from ended_early exams in collectRecentExamQuestionIds and falls back gracefully on minimal catalogs", () => {
+    const endedEarly = evaluateExamAnswers(
+      "exam_early",
+      [
+        {
+          questionId: "seen_1",
+          section: "podstawowy",
+          points: 3,
+          selectedChoice: "T",
+          correctAnswer: "T",
+          isCorrect: true,
+          earnedPoints: 3,
+          timedOut: false,
+        },
+        {
+          questionId: "unreached_2",
+          section: "podstawowy",
+          points: 3,
+          selectedChoice: null,
+          correctAnswer: "T",
+          isCorrect: false,
+          earnedPoints: 0,
+          timedOut: false,
+        },
+      ],
+      1000,
+      2000,
+      "ended_early"
+    );
+
+    const recent = collectRecentExamQuestionIds([endedEarly], 5);
+    expect(recent.has("seen_1")).toBe(true);
+    expect(recent.has("unreached_2")).toBe(false);
+
+    // Passing ALL IDs as recent on a minimal 32-question catalog must still succeed
+    const minimalSheet = generateExamQuestions(REAL_CATALOG.questions);
+    const allIds = new Set(minimalSheet.map((q) => q.id));
+    const redrawn = generateExamQuestions(minimalSheet, Math.random, {
+      recentQuestionIds: allIds,
+    });
+    expect(redrawn).toHaveLength(32);
+    expect(new Set(redrawn.map((q) => q.id)).size).toBe(32);
   });
 });
 

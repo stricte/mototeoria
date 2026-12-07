@@ -110,39 +110,133 @@ function shuffleInPlace<T>(items: T[], rng: () => number): T[] {
   return items;
 }
 
+export interface GenerateExamOptions {
+  /**
+   * Question IDs encountered in recent exams. Fresh (unseen) questions are preferred
+   * per point bucket before falling back to recently seen ones.
+   */
+  recentQuestionIds?: ReadonlySet<string> | Iterable<string>;
+}
+
+export const DEFAULT_RECENT_EXAM_WINDOW = 5;
+
+function normalizeQuestionTextForDedup(text: string): string {
+  return text.trim().toLowerCase().replace(/\s+/g, " ");
+}
+
+function getQuestionTextMediaKey(question: Question): string {
+  return `${normalizeQuestionTextForDedup(question.text)}||${question.media ?? ""}`;
+}
+
+/**
+ * Collects question IDs that the user actually saw in the latest N exams from history
+ * (excluding unreached tail questions from exams ended early).
+ */
+export function collectRecentExamQuestionIds(
+  examHistory: ExamHistoryEntry[],
+  recentExamCount = DEFAULT_RECENT_EXAM_WINDOW
+): Set<string> {
+  const recentIds = new Set<string>();
+  if (recentExamCount <= 0 || examHistory.length === 0) return recentIds;
+
+  const sorted = [...examHistory].sort((a, b) => b.finishedAt - a.finishedAt);
+  for (const entry of sorted.slice(0, recentExamCount)) {
+    for (const ans of entry.answers) {
+      const wasEncountered =
+        entry.finishReason === "completed" || ans.selectedChoice !== null || ans.timedOut;
+      if (wasEncountered) {
+        recentIds.add(ans.questionId);
+      }
+    }
+  }
+  return recentIds;
+}
+
+interface DrawTracker {
+  usedIds: Set<string>;
+  usedMedia: Set<string>;
+  usedTextMediaKeys: Set<string>;
+  recentIds: ReadonlySet<string>;
+}
+
+function conflictsWithSheet(question: Question, tracker: DrawTracker): boolean {
+  if (question.media && tracker.usedMedia.has(question.media)) {
+    return true;
+  }
+  return tracker.usedTextMediaKeys.has(getQuestionTextMediaKey(question));
+}
+
+function recordPicked(question: Question, tracker: DrawTracker): void {
+  tracker.usedIds.add(question.id);
+  if (question.media) {
+    tracker.usedMedia.add(question.media);
+  }
+  tracker.usedTextMediaKeys.add(getQuestionTextMediaKey(question));
+}
+
+function pickFromTier(
+  tier: Question[],
+  needed: number,
+  tracker: DrawTracker,
+  rng: () => number,
+  enforceContentDedup: boolean
+): Question[] {
+  if (needed <= 0 || tier.length === 0) return [];
+  const shuffled = shuffleInPlace([...tier], rng);
+  const picked: Question[] = [];
+  for (const q of shuffled) {
+    if (picked.length >= needed) break;
+    if (tracker.usedIds.has(q.id)) continue;
+    if (enforceContentDedup && conflictsWithSheet(q, tracker)) continue;
+    recordPicked(q, tracker);
+    picked.push(q);
+  }
+  return picked;
+}
+
 function drawBucket(
   primaryPool: Question[],
   fallbackPool: Question[],
   points: number,
   count: number,
-  usedIds: Set<string>,
+  tracker: DrawTracker,
   rng: () => number,
   label: string
 ): Question[] {
-  const primary = primaryPool.filter((q) => q.points === points && !usedIds.has(q.id));
-  const candidates = [...primary];
+  const primary = primaryPool.filter((q) => q.points === points && !tracker.usedIds.has(q.id));
+  const primaryIdSet = new Set(primary.map((q) => q.id));
+  const fallbackOnly = fallbackPool.filter(
+    (q) => q.points === points && !tracker.usedIds.has(q.id) && !primaryIdSet.has(q.id)
+  );
 
-  if (candidates.length < count) {
-    const fallback = fallbackPool.filter(
-      (q) =>
-        q.points === points &&
-        !usedIds.has(q.id) &&
-        !candidates.some((existing) => existing.id === q.id)
-    );
-    candidates.push(...fallback);
-  }
-
-  if (candidates.length < count) {
+  const totalAvailable = primary.length + fallbackOnly.length;
+  if (totalAvailable < count) {
     throw new Error(
-      `Za mało pytań w katalogu do wylosowania egzaminu (${label}, ${points} pkt: wymagane ${count}, dostępne ${candidates.length}).`
+      `Za mało pytań w katalogu do wylosowania egzaminu (${label}, ${points} pkt: wymagane ${count}, dostępne ${totalAvailable}).`
     );
   }
 
-  shuffleInPlace(candidates, rng);
-  const picked = candidates.slice(0, count);
-  for (const q of picked) {
-    usedIds.add(q.id);
+  const freshPrimary = primary.filter((q) => !tracker.recentIds.has(q.id));
+  const recentPrimary = primary.filter((q) => tracker.recentIds.has(q.id));
+  const freshFallback = fallbackOnly.filter((q) => !tracker.recentIds.has(q.id));
+  const recentFallback = fallbackOnly.filter((q) => tracker.recentIds.has(q.id));
+
+  const picked: Question[] = [];
+
+  // Prefer fresh & non-overlapping media/text+media first, relaxing constraints step by step only if needed
+  const strictTiers = [freshPrimary, recentPrimary, freshFallback, recentFallback];
+  for (const tier of strictTiers) {
+    if (picked.length >= count) break;
+    picked.push(...pickFromTier(tier, count - picked.length, tracker, rng, true));
   }
+
+  if (picked.length < count) {
+    for (const tier of strictTiers) {
+      if (picked.length >= count) break;
+      picked.push(...pickFromTier(tier, count - picked.length, tracker, rng, false));
+    }
+  }
+
   return picked;
 }
 
@@ -151,12 +245,26 @@ function drawBucket(
  * - 20 basic (podstawowy, TAK/NIE): 10×3 pkt, 6×2 pkt, 4×1 pkt (shuffled)
  * - 12 specialist (specjalistyczny, A/B/C): 6×3 pkt, 4×2 pkt, 2×1 pkt (shuffled)
  * Total: 32 unique questions, max 74 points, pass threshold 68 points.
+ * Prevents duplicate media files or identical (text + media) pairs within a single exam,
+ * and prioritizes questions not seen in recent exams when `options.recentQuestionIds` is supplied.
  */
 export function generateExamQuestions(
   catalogQuestions: Question[],
-  rng: () => number = Math.random
+  rng: () => number = Math.random,
+  options?: GenerateExamOptions
 ): Question[] {
-  const usedIds = new Set<string>();
+  const recentIds: ReadonlySet<string> = options?.recentQuestionIds
+    ? options.recentQuestionIds instanceof Set
+      ? options.recentQuestionIds
+      : new Set(options.recentQuestionIds)
+    : new Set();
+
+  const tracker: DrawTracker = {
+    usedIds: new Set<string>(),
+    usedMedia: new Set<string>(),
+    usedTextMediaKeys: new Set<string>(),
+    recentIds,
+  };
 
   const basicPrimary = catalogQuestions.filter(isBasicYesNoQuestion);
   const basicFallback = catalogQuestions.filter((q) => q.section === "podstawowy");
@@ -172,7 +280,7 @@ export function generateExamQuestions(
         basicFallback,
         bucket.points,
         bucket.count,
-        usedIds,
+        tracker,
         rng,
         "część podstawowa"
       )
@@ -187,7 +295,7 @@ export function generateExamQuestions(
         specialistFallback,
         bucket.points,
         bucket.count,
-        usedIds,
+        tracker,
         rng,
         "część specjalistyczna"
       )
