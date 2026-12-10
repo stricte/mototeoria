@@ -732,6 +732,8 @@ function MotoTeoriaApp() {
     async (payload: ProgressExportV1, mode: "replace" | "merge") => {
       setPinnedUnansweredId(null);
       pendingSessionRef.current = null;
+      progressOpSeqRef.current.clear();
+      await progressWriteChainRef.current.catch(() => {});
       const result = await mobileDb.importProgressPayload(payload, mode);
       setProgressMap(result.progressMap);
       setExamHistory(result.examHistory);
@@ -752,6 +754,8 @@ function MotoTeoriaApp() {
   const handleResetAll = useCallback(async () => {
     setPinnedUnansweredId(null);
     pendingSessionRef.current = null;
+    progressOpSeqRef.current.clear();
+    await progressWriteChainRef.current.catch(() => {});
     await mobileDb.clearAllProgress();
     const freshSession = createDefaultSession();
     freshSession.currentQuestionId = questions[0]?.id ?? null;
@@ -762,28 +766,27 @@ function MotoTeoriaApp() {
 
   const handleExamFinished = useCallback(
     async (entry: ExamHistoryEntry) => {
-      const autoReviewIds = getExamAutoReviewQuestionIds(entry);
-      const now = Date.now();
-      const [updatedHistory, updatedReviewItems] = await Promise.all([
-        mobileDb.saveExamHistoryEntry(entry),
-        autoReviewIds.length > 0
-          ? mobileDb.markManyNeedsReview(autoReviewIds, now)
-          : Promise.resolve([]),
-      ]);
+      const updatedHistory = await mobileDb.saveExamHistoryEntry(entry);
       setExamHistory(updatedHistory);
-      if (updatedReviewItems.length > 0) {
-        setProgressMap((prev) => {
-          const next = new Map(prev);
-          for (const item of updatedReviewItems) {
-            next.set(item.questionId, item);
-          }
-          return next;
-        });
-        showToast(
-          updatedReviewItems.length === 1
-            ? "1 błędne pytanie dodano automatycznie do „Do powtórki”"
-            : `Dodano automatycznie ${updatedReviewItems.length} błędnych pytań do „Do powtórki”`
-        );
+
+      const autoReviewIds = getExamAutoReviewQuestionIds(entry);
+      if (autoReviewIds.length > 0) {
+        const now = Date.now();
+        const updatedReviewItems = await mobileDb.markManyNeedsReview(autoReviewIds, now);
+        if (updatedReviewItems.length > 0) {
+          setProgressMap((prev) => {
+            const next = new Map(prev);
+            for (const item of updatedReviewItems) {
+              next.set(item.questionId, item);
+            }
+            return next;
+          });
+          showToast(
+            updatedReviewItems.length === 1
+              ? "1 błędne pytanie dodano automatycznie do „Do powtórki”"
+              : `Dodano automatycznie ${updatedReviewItems.length} błędnych pytań do „Do powtórki”`
+          );
+        }
       }
     },
     [showToast]

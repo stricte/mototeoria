@@ -346,4 +346,67 @@ describe("mobile sqlite-db (real SQLite)", () => {
     const afterDelete = await store.deleteExamHistoryEntry("exam_m1");
     expect(afterDelete).toHaveLength(0);
   });
+
+  it("serializes concurrent SQLite write transactions after clearAllProgress without nested-transaction rollbacks", async () => {
+    const makeExam = (id: string, finishedAt: number) => ({
+      id,
+      startedAt: finishedAt - 1_000,
+      finishedAt,
+      durationMs: 1_000,
+      score: 0,
+      maxScore: 3,
+      passThreshold: 68,
+      passed: false,
+      finishReason: "completed" as const,
+      basicScore: 0,
+      basicMaxScore: 3,
+      basicCorrect: 0,
+      basicTotal: 1,
+      specialistScore: 0,
+      specialistMaxScore: 0,
+      specialistCorrect: 0,
+      specialistTotal: 0,
+      answers: [
+        {
+          questionId: "501",
+          section: "podstawowy" as const,
+          points: 3,
+          selectedChoice: "N",
+          correctAnswer: "T",
+          isCorrect: false,
+          earnedPoints: 0,
+          timedOut: false,
+        },
+      ],
+    });
+
+    // Simulate previous exams, then full progress reset
+    await store.saveExamHistoryEntry(makeExam("exam_before_reset", 1_000));
+    await store.clearAllProgress();
+    expect(await store.getAllExamHistory()).toHaveLength(0);
+
+    // Trigger concurrent SQLite transactions (previously threw "cannot start a transaction
+    // within a transaction" in expo-sqlite and rolled back exam_history!)
+    const [savedHistory, markedReview] = await Promise.all([
+      store.saveExamHistoryEntry(makeExam("exam_after_reset", 2_000)),
+      store.markManyNeedsReview(["501", "502"], 2_000),
+      store.saveSession({
+        key: "session",
+        activeFilter: "all",
+        currentQuestionId: "501",
+        lastByFilter: { all: "501" },
+        searchQuery: "",
+        searchQuestionId: null,
+        updatedAt: 2_000,
+      }),
+    ]);
+
+    expect(savedHistory.map((e) => e.id)).toEqual(["exam_after_reset"]);
+    expect(markedReview).toHaveLength(2);
+
+    const reloadedHistory = await store.getAllExamHistory();
+    expect(reloadedHistory.map((e) => e.id)).toEqual(["exam_after_reset"]);
+    expect((await store.getProgress("501"))?.needsReview).toBe(true);
+    expect((await store.getProgress("502"))?.needsReview).toBe(true);
+  });
 });

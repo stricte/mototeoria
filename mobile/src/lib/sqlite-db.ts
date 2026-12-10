@@ -216,6 +216,20 @@ export interface ProgressStore {
 export function createProgressStore(getDriver: () => Promise<SqliteDriver>): ProgressStore {
   let initializedPromise: Promise<void> | null = null;
   let dbEpoch = 0;
+  // Serialize all write transactions/statements on the shared expo-sqlite connection.
+  // expo-sqlite's `withTransactionAsync` executes raw BEGIN/COMMIT/ROLLBACK on the shared
+  // handle, so overlapping calls throw "cannot start a transaction within a transaction"
+  // and roll back active writes.
+  let writeQueue: Promise<void> = Promise.resolve();
+
+  function runSerializedWrite<T>(task: () => Promise<T>): Promise<T> {
+    const run = writeQueue.then(task, task);
+    writeQueue = run.then(
+      () => undefined,
+      () => undefined
+    );
+    return run;
+  }
 
   async function ensureReady(): Promise<SqliteDriver> {
     const driver = await getDriver();
@@ -316,25 +330,29 @@ export function createProgressStore(getDriver: () => Promise<SqliteDriver>): Pro
       isCorrect: boolean,
       now = Date.now()
     ): Promise<QuestionProgress> {
-      const driver = await ensureReady();
-      let updated!: QuestionProgress;
-      await driver.withTransactionAsync(async () => {
-        const existing = await readProgressRow(driver, questionId);
-        updated = applyAnswerToProgress(existing, questionId, choiceKey, isCorrect, now);
-        await writeProgressRow(driver, updated);
+      return runSerializedWrite(async () => {
+        const driver = await ensureReady();
+        let updated!: QuestionProgress;
+        await driver.withTransactionAsync(async () => {
+          const existing = await readProgressRow(driver, questionId);
+          updated = applyAnswerToProgress(existing, questionId, choiceKey, isCorrect, now);
+          await writeProgressRow(driver, updated);
+        });
+        return updated;
       });
-      return updated;
     },
 
     async clearAnswer(questionId: string, now = Date.now()): Promise<QuestionProgress> {
-      const driver = await ensureReady();
-      let updated!: QuestionProgress;
-      await driver.withTransactionAsync(async () => {
-        const existing = await readProgressRow(driver, questionId);
-        updated = clearAnswerFromProgress(existing, questionId, now);
-        await writeProgressRow(driver, updated);
+      return runSerializedWrite(async () => {
+        const driver = await ensureReady();
+        let updated!: QuestionProgress;
+        await driver.withTransactionAsync(async () => {
+          const existing = await readProgressRow(driver, questionId);
+          updated = clearAnswerFromProgress(existing, questionId, now);
+          await writeProgressRow(driver, updated);
+        });
+        return updated;
       });
-      return updated;
     },
 
     async setNeedsReview(
@@ -342,18 +360,21 @@ export function createProgressStore(getDriver: () => Promise<SqliteDriver>): Pro
       needsReview: boolean,
       now = Date.now()
     ): Promise<QuestionProgress> {
-      const driver = await ensureReady();
-      let updated!: QuestionProgress;
-      await driver.withTransactionAsync(async () => {
-        const existing = (await readProgressRow(driver, questionId)) ?? createEmptyProgress(questionId, now);
-        updated = {
-          ...existing,
-          needsReview,
-          updatedAt: now,
-        };
-        await writeProgressRow(driver, updated);
+      return runSerializedWrite(async () => {
+        const driver = await ensureReady();
+        let updated!: QuestionProgress;
+        await driver.withTransactionAsync(async () => {
+          const existing =
+            (await readProgressRow(driver, questionId)) ?? createEmptyProgress(questionId, now);
+          updated = {
+            ...existing,
+            needsReview,
+            updatedAt: now,
+          };
+          await writeProgressRow(driver, updated);
+        });
+        return updated;
       });
-      return updated;
     },
 
     async markManyNeedsReview(
@@ -362,21 +383,23 @@ export function createProgressStore(getDriver: () => Promise<SqliteDriver>): Pro
     ): Promise<QuestionProgress[]> {
       const uniqueIds = Array.from(new Set(questionIds.filter((id) => id.trim().length > 0)));
       if (uniqueIds.length === 0) return [];
-      const driver = await ensureReady();
-      const updatedItems: QuestionProgress[] = [];
-      await driver.withTransactionAsync(async () => {
-        for (const questionId of uniqueIds) {
-          const existing =
-            (await readProgressRow(driver, questionId)) ?? createEmptyProgress(questionId, now);
-          updatedItems.push({
-            ...existing,
-            needsReview: true,
-            updatedAt: now,
-          });
-        }
-        await writeProgressBatch(driver, updatedItems);
+      return runSerializedWrite(async () => {
+        const driver = await ensureReady();
+        const updatedItems: QuestionProgress[] = [];
+        await driver.withTransactionAsync(async () => {
+          for (const questionId of uniqueIds) {
+            const existing =
+              (await readProgressRow(driver, questionId)) ?? createEmptyProgress(questionId, now);
+            updatedItems.push({
+              ...existing,
+              needsReview: true,
+              updatedAt: now,
+            });
+          }
+          await writeProgressBatch(driver, updatedItems);
+        });
+        return updatedItems;
       });
-      return updatedItems;
     },
 
     async setNeedsExplanation(
@@ -384,18 +407,21 @@ export function createProgressStore(getDriver: () => Promise<SqliteDriver>): Pro
       needsExplanation: boolean,
       now = Date.now()
     ): Promise<QuestionProgress> {
-      const driver = await ensureReady();
-      let updated!: QuestionProgress;
-      await driver.withTransactionAsync(async () => {
-        const existing = (await readProgressRow(driver, questionId)) ?? createEmptyProgress(questionId, now);
-        updated = {
-          ...existing,
-          needsExplanation,
-          updatedAt: now,
-        };
-        await writeProgressRow(driver, updated);
+      return runSerializedWrite(async () => {
+        const driver = await ensureReady();
+        let updated!: QuestionProgress;
+        await driver.withTransactionAsync(async () => {
+          const existing =
+            (await readProgressRow(driver, questionId)) ?? createEmptyProgress(questionId, now);
+          updated = {
+            ...existing,
+            needsExplanation,
+            updatedAt: now,
+          };
+          await writeProgressRow(driver, updated);
+        });
+        return updated;
       });
-      return updated;
     },
 
     async getAllExamHistory(): Promise<ExamHistoryEntry[]> {
@@ -404,29 +430,33 @@ export function createProgressStore(getDriver: () => Promise<SqliteDriver>): Pro
     },
 
     async saveExamHistoryEntry(entry: ExamHistoryEntry): Promise<ExamHistoryEntry[]> {
-      const driver = await ensureReady();
-      let updated: ExamHistoryEntry[] = [];
-      await driver.withTransactionAsync(async () => {
-        await driver.runAsync(UPSERT_EXAM_SQL, entry.id, entry.finishedAt, JSON.stringify(entry));
-        const all = await readAllExamHistory(driver);
-        if (all.length > MAX_EXAM_HISTORY_ITEMS) {
-          for (const stale of all.slice(MAX_EXAM_HISTORY_ITEMS)) {
-            await driver.runAsync("DELETE FROM exam_history WHERE id = ?", stale.id);
+      return runSerializedWrite(async () => {
+        const driver = await ensureReady();
+        let updated: ExamHistoryEntry[] = [];
+        await driver.withTransactionAsync(async () => {
+          await driver.runAsync(UPSERT_EXAM_SQL, entry.id, entry.finishedAt, JSON.stringify(entry));
+          const all = await readAllExamHistory(driver);
+          if (all.length > MAX_EXAM_HISTORY_ITEMS) {
+            for (const stale of all.slice(MAX_EXAM_HISTORY_ITEMS)) {
+              await driver.runAsync("DELETE FROM exam_history WHERE id = ?", stale.id);
+            }
           }
-        }
-        updated = all.slice(0, MAX_EXAM_HISTORY_ITEMS);
+          updated = all.slice(0, MAX_EXAM_HISTORY_ITEMS);
+        });
+        return updated;
       });
-      return updated;
     },
 
     async deleteExamHistoryEntry(id: string): Promise<ExamHistoryEntry[]> {
-      const driver = await ensureReady();
-      let remaining: ExamHistoryEntry[] = [];
-      await driver.withTransactionAsync(async () => {
-        await driver.runAsync("DELETE FROM exam_history WHERE id = ?", id);
-        remaining = await readAllExamHistory(driver);
+      return runSerializedWrite(async () => {
+        const driver = await ensureReady();
+        let remaining: ExamHistoryEntry[] = [];
+        await driver.withTransactionAsync(async () => {
+          await driver.runAsync("DELETE FROM exam_history WHERE id = ?", id);
+          remaining = await readAllExamHistory(driver);
+        });
+        return remaining;
       });
-      return remaining;
     },
 
     async getSession(): Promise<SessionState> {
@@ -437,13 +467,15 @@ export function createProgressStore(getDriver: () => Promise<SqliteDriver>): Pro
 
     async saveSession(session: SessionState): Promise<void> {
       const epoch = dbEpoch;
-      const driver = await ensureReady();
-      if (epoch !== dbEpoch) return;
-      const normalized: SessionState = {
-        ...session,
-        key: "session",
-      };
-      await driver.runAsync(UPSERT_META_SQL, "session", JSON.stringify(normalized));
+      return runSerializedWrite(async () => {
+        const driver = await ensureReady();
+        if (epoch !== dbEpoch) return;
+        const normalized: SessionState = {
+          ...session,
+          key: "session",
+        };
+        await driver.runAsync(UPSERT_META_SQL, "session", JSON.stringify(normalized));
+      });
     },
 
     async importProgressPayload(
@@ -454,29 +486,69 @@ export function createProgressStore(getDriver: () => Promise<SqliteDriver>): Pro
       session: SessionState;
       examHistory: ExamHistoryEntry[];
     }> {
-      const driver = await ensureReady();
-      const nextMap = new Map<string, QuestionProgress>();
-      let nextSession: SessionState = createDefaultSession();
-      const incomingExams = sanitizeExamHistoryList(payload.examHistory ?? []);
-      let nextExamHistory: ExamHistoryEntry[] = incomingExams;
+      return runSerializedWrite(async () => {
+        const driver = await ensureReady();
+        const nextMap = new Map<string, QuestionProgress>();
+        let nextSession: SessionState = createDefaultSession();
+        const incomingExams = sanitizeExamHistoryList(payload.examHistory ?? []);
+        let nextExamHistory: ExamHistoryEntry[] = incomingExams;
 
-      await driver.withTransactionAsync(async () => {
-        if (mode === "replace") {
-          await driver.runAsync("DELETE FROM progress");
-          for (const item of payload.progress) {
+        await driver.withTransactionAsync(async () => {
+          if (mode === "replace") {
+            await driver.runAsync("DELETE FROM progress");
+            for (const item of payload.progress) {
+              nextMap.set(item.questionId, item);
+            }
+            await writeProgressBatch(driver, Array.from(nextMap.values()));
+            nextSession = {
+              key: "session",
+              ...payload.session,
+            };
+            await driver.runAsync(UPSERT_META_SQL, "session", JSON.stringify(nextSession));
+
+            const existingExams = await readAllExamHistory(driver);
+            if (existingExams.length > 0 || incomingExams.length > 0) {
+              await driver.runAsync("DELETE FROM exam_history");
+              for (const exam of incomingExams) {
+                await driver.runAsync(
+                  UPSERT_EXAM_SQL,
+                  exam.id,
+                  exam.finishedAt,
+                  JSON.stringify(exam)
+                );
+              }
+            }
+            nextExamHistory = incomingExams;
+            return;
+          }
+
+          // Merge mode
+          const existingRows = await driver.getAllAsync<ProgressRow>("SELECT * FROM progress");
+          for (const row of existingRows) {
+            const item = rowToProgress(row);
             nextMap.set(item.questionId, item);
           }
-          await writeProgressBatch(driver, Array.from(nextMap.values()));
-          nextSession = {
-            key: "session",
-            ...payload.session,
-          };
+
+          const updatedItems = new Map<string, QuestionProgress>();
+          for (const incoming of payload.progress) {
+            const existing = nextMap.get(incoming.questionId);
+            const merged = existing ? mergeProgressItems(existing, incoming) : incoming;
+            nextMap.set(merged.questionId, merged);
+            updatedItems.set(merged.questionId, merged);
+          }
+          await writeProgressBatch(driver, Array.from(updatedItems.values()));
+
+          const existingSession = (await readStoredSession(driver)) ?? createDefaultSession(0);
+          nextSession = mergeSessionStates(existingSession, payload.session);
           await driver.runAsync(UPSERT_META_SQL, "session", JSON.stringify(nextSession));
 
           const existingExams = await readAllExamHistory(driver);
-          if (existingExams.length > 0 || incomingExams.length > 0) {
+          if (incomingExams.length === 0) {
+            nextExamHistory = existingExams;
+          } else {
+            nextExamHistory = mergeExamHistory(existingExams, incomingExams);
             await driver.runAsync("DELETE FROM exam_history");
-            for (const exam of incomingExams) {
+            for (const exam of nextExamHistory) {
               await driver.runAsync(
                 UPSERT_EXAM_SQL,
                 exam.id,
@@ -485,57 +557,21 @@ export function createProgressStore(getDriver: () => Promise<SqliteDriver>): Pro
               );
             }
           }
-          nextExamHistory = incomingExams;
-          return;
-        }
+        });
 
-        // Merge mode
-        const existingRows = await driver.getAllAsync<ProgressRow>("SELECT * FROM progress");
-        for (const row of existingRows) {
-          const item = rowToProgress(row);
-          nextMap.set(item.questionId, item);
-        }
-
-        const updatedItems = new Map<string, QuestionProgress>();
-        for (const incoming of payload.progress) {
-          const existing = nextMap.get(incoming.questionId);
-          const merged = existing ? mergeProgressItems(existing, incoming) : incoming;
-          nextMap.set(merged.questionId, merged);
-          updatedItems.set(merged.questionId, merged);
-        }
-        await writeProgressBatch(driver, Array.from(updatedItems.values()));
-
-        const existingSession = (await readStoredSession(driver)) ?? createDefaultSession(0);
-        nextSession = mergeSessionStates(existingSession, payload.session);
-        await driver.runAsync(UPSERT_META_SQL, "session", JSON.stringify(nextSession));
-
-        const existingExams = await readAllExamHistory(driver);
-        if (incomingExams.length === 0) {
-          nextExamHistory = existingExams;
-        } else {
-          nextExamHistory = mergeExamHistory(existingExams, incomingExams);
-          await driver.runAsync("DELETE FROM exam_history");
-          for (const exam of nextExamHistory) {
-            await driver.runAsync(
-              UPSERT_EXAM_SQL,
-              exam.id,
-              exam.finishedAt,
-              JSON.stringify(exam)
-            );
-          }
-        }
+        return { progressMap: nextMap, session: nextSession, examHistory: nextExamHistory };
       });
-
-      return { progressMap: nextMap, session: nextSession, examHistory: nextExamHistory };
     },
 
     async clearAllProgress(): Promise<void> {
       dbEpoch++;
-      const driver = await ensureReady();
-      await driver.withTransactionAsync(async () => {
-        await driver.runAsync("DELETE FROM progress");
-        await driver.runAsync("DELETE FROM meta");
-        await driver.runAsync("DELETE FROM exam_history");
+      return runSerializedWrite(async () => {
+        const driver = await ensureReady();
+        await driver.withTransactionAsync(async () => {
+          await driver.runAsync("DELETE FROM progress");
+          await driver.runAsync("DELETE FROM meta");
+          await driver.runAsync("DELETE FROM exam_history");
+        });
       });
     },
   };

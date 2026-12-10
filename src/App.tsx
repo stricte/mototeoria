@@ -822,25 +822,26 @@ export function App() {
 
   const handleExamFinished = useCallback(
     async (entry: ExamHistoryEntry) => {
-      const autoReviewIds = getExamAutoReviewQuestionIds(entry);
-      const [updatedHistory, updatedReviewItems] = await Promise.all([
-        saveExamHistoryEntry(entry),
-        autoReviewIds.length > 0 ? markManyNeedsReview(autoReviewIds) : Promise.resolve([]),
-      ]);
+      const updatedHistory = await saveExamHistoryEntry(entry);
       setExamHistory(updatedHistory);
-      if (updatedReviewItems.length > 0) {
-        setProgressMap((prev) => {
-          const next = new Map(prev);
-          for (const item of updatedReviewItems) {
-            next.set(item.questionId, item);
-          }
-          return next;
-        });
-        showToast(
-          updatedReviewItems.length === 1
-            ? "1 błędne pytanie dodano automatycznie do „Do powtórki”"
-            : `Dodano automatycznie ${updatedReviewItems.length} błędnych pytań do „Do powtórki”`
-        );
+
+      const autoReviewIds = getExamAutoReviewQuestionIds(entry);
+      if (autoReviewIds.length > 0) {
+        const updatedReviewItems = await markManyNeedsReview(autoReviewIds);
+        if (updatedReviewItems.length > 0) {
+          setProgressMap((prev) => {
+            const next = new Map(prev);
+            for (const item of updatedReviewItems) {
+              next.set(item.questionId, item);
+            }
+            return next;
+          });
+          showToast(
+            updatedReviewItems.length === 1
+              ? "1 błędne pytanie dodano automatycznie do „Do powtórki”"
+              : `Dodano automatycznie ${updatedReviewItems.length} błędnych pytań do „Do powtórki”`
+          );
+        }
       }
     },
     [showToast]
