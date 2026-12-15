@@ -50,8 +50,8 @@ keytool -genkeypair -v -storetype PKCS12 `
 | `ANDROID_KEY_PASSWORD` | Hasło klucza (zwykle takie samo jak `ANDROID_KEYSTORE_PASSWORD`) |
 
 ### Krok D — Zbuduj podpisany `.aab`
-1. Przed każdym nowym wydaniem podbij `expo.android.versionCode` (i opcjonalnie `expo.version`) w `mobile/app.json`.
-2. Wejdź w **Actions → `Build Android (MotoTeoria)` → Run workflow → `aab`**.
+1. Wejdź w **Actions → `Build Android (MotoTeoria)` → Run workflow**.
+2. Wybierz `build_type`: **`aab`** i wpisz nowy `version_code` (np. `2`, musi być większy niż poprzedni wgrany do Play Console) oraz opcjonalnie `version_name` (np. `1.0.1`). Jeśli zostawisz te pola puste, build użyje wartości z `mobile/app.json`.
 3. Pobierz gotowy plik `.aab` z artefaktu **`mototeoria-android-aab`** i wgraj do Google Play Console.
 
 ---
